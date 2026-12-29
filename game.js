@@ -7,9 +7,17 @@
   const HEIGHT = 600;
   const CENTER_X = 480;
   const CENTER_Y = 323;
-  const ORBIT_RADIUS = 180;
-  const PRIMARY_ARM_LENGTH = 88;
-  const SECONDARY_ARM_LENGTH = 73;
+  const BLUEPRINT_CENTER_X = 185;
+  const BLUEPRINT_CENTER_Y = 300;
+  const WALL_CENTER_X = 635;
+  const WALL_CENTER_Y = 300;
+  const BLUEPRINT_PANEL = { x: 38, y: 94, width: 296, height: 410 };
+  const WALL_PANEL = { x: 348, y: 94, width: 574, height: 410 };
+  const WALL_SURFACE = { x: 364, y: 139, width: 542, height: 321 };
+  const ORBIT_RADIUS = 105;
+  const PRIMARY_ARM_LENGTH = 42;
+  const SECONDARY_ARM_LENGTH = 30;
+  const TARGET_PATH_SIZE = 3.4;
   const TAU = Math.PI * 2;
 
   const gameState = {
@@ -23,11 +31,26 @@
     playerAngle: -Math.PI / 2,
     targetAngle: -Math.PI / 2,
     secondaryAngle: -0.62,
+    scaleFactor: 2.7,
+    projectionOffset: { x: 0, y: 0 },
     visualTime: 0,
     leftHeld: false,
     rightHeld: false
   };
   const tracePoints = [];
+  const targetPath = Array.from({ length: 361 }, (_, index) => {
+    const angle = (index / 360) * TAU;
+    const sine = Math.sin(angle);
+    return {
+      x: TARGET_PATH_SIZE * 16 * sine * sine * sine,
+      y: -TARGET_PATH_SIZE * (
+        13 * Math.cos(angle) -
+        5 * Math.cos(2 * angle) -
+        2 * Math.cos(3 * angle) -
+        Math.cos(4 * angle)
+      )
+    };
+  });
 
   const stars = Array.from({ length: 54 }, (_, index) => {
     const x = (index * 173 + 71) % WIDTH;
@@ -65,7 +88,42 @@
     };
   }
 
-  window.OrreryPantograph = Object.freeze({ computeLinkageJointPositions });
+  function mapMiniatureToProjection(
+    localX,
+    localY,
+    scaleFactor = gameState.scaleFactor,
+    offset = gameState.projectionOffset
+  ) {
+    if (!Number.isFinite(localX) || !Number.isFinite(localY) ||
+        !Number.isFinite(scaleFactor) || scaleFactor <= 0 ||
+        !offset || !Number.isFinite(offset.x) || !Number.isFinite(offset.y)) {
+      throw new RangeError("Projection coordinates, scale, and offset must be finite; scale must be positive.");
+    }
+
+    return {
+      x: WALL_CENTER_X + offset.x + localX * scaleFactor,
+      y: WALL_CENTER_Y + offset.y + localY * scaleFactor
+    };
+  }
+
+  function setProjectionSettings({ scaleFactor, offsetX = 0, offsetY = 0 }) {
+    if (!Number.isFinite(scaleFactor) || scaleFactor <= 0 ||
+        !Number.isFinite(offsetX) || !Number.isFinite(offsetY)) {
+      throw new RangeError("Projection scale must be positive and offsets must be finite.");
+    }
+    gameState.scaleFactor = scaleFactor;
+    gameState.projectionOffset = { x: offsetX, y: offsetY };
+  }
+
+  window.OrreryPantograph = Object.freeze({
+    computeLinkageJointPositions,
+    mapMiniatureToProjection,
+    setProjectionSettings,
+    getProjectionSettings: () => ({
+      scaleFactor: gameState.scaleFactor,
+      offset: { ...gameState.projectionOffset }
+    })
+  });
 
   function startGame() {
     gameState.mode = "playing";
@@ -121,7 +179,7 @@
     }
     gameState.stability = clamp(gameState.stability, 0, 1);
 
-    const linkage = getPlayerLinkagePositions();
+    const linkage = getPlayerLinkagePositions(0, 0);
     tracePoints.push({ x: linkage.x2, y: linkage.y2 });
     if (tracePoints.length > 180) tracePoints.shift();
 
@@ -210,11 +268,54 @@
     return `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
   }
 
+  function drawPlayfieldPanels() {
+    for (const [panel, gridColor] of [
+      [BLUEPRINT_PANEL, "rgba(93, 157, 166, 0.13)"],
+      [WALL_PANEL, "rgba(125, 154, 157, 0.11)"]
+    ]) {
+      ctx.fillStyle = "rgba(7, 16, 23, 0.72)";
+      ctx.fillRect(panel.x, panel.y, panel.width, panel.height);
+      drawGrid(panel, 20, gridColor);
+      ctx.strokeStyle = "rgba(195, 161, 99, 0.34)";
+      ctx.lineWidth = 1;
+      ctx.strokeRect(panel.x + 0.5, panel.y + 0.5, panel.width - 1, panel.height - 1);
+    }
+
+    drawText("MINIATURE BLUEPRINT", 52, 108, 11, "#d4c29a", 600);
+    drawText("REFERENCE PATH  /  LIVE LINKAGE", 52, 126, 8, "#728c91", 500);
+    drawText("GIANT WALL", 365, 108, 11, "#d4c29a", 600);
+    drawText("SCALED STYLUS TRACE", 365, 126, 8, "#728c91", 500);
+    drawText(`${gameState.scaleFactor.toFixed(1)}×`, 895, 108, 13, "#d9b977", 600, "right");
+    drawText("MAGNIFICATION", 895, 126, 8, "#728c91", 500, "right");
+  }
+
+  function drawGrid(panel, spacing, color) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(panel.x, panel.y, panel.width, panel.height);
+    ctx.clip();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1;
+    for (let x = panel.x; x <= panel.x + panel.width; x += spacing) {
+      ctx.beginPath();
+      ctx.moveTo(x + 0.5, panel.y);
+      ctx.lineTo(x + 0.5, panel.y + panel.height);
+      ctx.stroke();
+    }
+    for (let y = panel.y; y <= panel.y + panel.height; y += spacing) {
+      ctx.beginPath();
+      ctx.moveTo(panel.x, y + 0.5);
+      ctx.lineTo(panel.x + panel.width, y + 0.5);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
   function drawOrbit() {
     ctx.save();
-    ctx.translate(CENTER_X, CENTER_Y);
+    ctx.translate(BLUEPRINT_CENTER_X, BLUEPRINT_CENTER_Y);
 
-    for (const radius of [ORBIT_RADIUS, 155, 130, 105, 76, 48]) {
+    for (const radius of [ORBIT_RADIUS, 88, 72, 55, 38, 21]) {
       ctx.beginPath();
       ctx.arc(0, 0, radius, 0, TAU);
       ctx.strokeStyle = radius === ORBIT_RADIUS
@@ -241,6 +342,18 @@
       ctx.stroke();
     }
 
+    ctx.beginPath();
+    targetPath.forEach((point, index) => {
+      if (index === 0) ctx.moveTo(point.x, point.y);
+      else ctx.lineTo(point.x, point.y);
+    });
+    ctx.closePath();
+    ctx.setLineDash([3, 4]);
+    ctx.strokeStyle = "rgba(230, 190, 119, 0.76)";
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+    ctx.setLineDash([]);
+
     const targetX = Math.cos(gameState.targetAngle) * ORBIT_RADIUS;
     const targetY = Math.sin(gameState.targetAngle) * ORBIT_RADIUS;
     const linkage = getPlayerLinkagePositions(0, 0);
@@ -257,18 +370,52 @@
     ctx.setLineDash([]);
 
     drawTrace();
-    drawArm(0, 0, primaryTip.x, primaryTip.y, 12);
-    drawArm(primaryTip.x, primaryTip.y, endEffector.x, endEffector.y, 10);
+    drawArm(0, 0, primaryTip.x, primaryTip.y, 8);
+    drawArm(primaryTip.x, primaryTip.y, endEffector.x, endEffector.y, 7);
 
     drawJoint(targetX, targetY, "#e2bf7c", 6);
-    drawJoint(primaryTip.x, primaryTip.y, "#e1bd77", 7);
+    drawJoint(primaryTip.x, primaryTip.y, "#e1bd77", 6);
     drawStylus(endEffector.x, endEffector.y, secondaryWorldAngle);
-    drawJoint(0, 0, "#e6c27e", 10);
+    drawJoint(0, 0, "#e6c27e", 9);
 
     ctx.restore();
+  }
 
-    drawText("REFERENCE", CENTER_X + Math.cos(gameState.targetAngle) * 194, CENTER_Y + Math.sin(gameState.targetAngle) * 194, 9, "#c5a66e", 600, "center");
-    drawText("STYLUS", CENTER_X + endEffector.x * 1.12, CENTER_Y + endEffector.y * 1.12, 9, "#86c7cd", 600, "center");
+  function drawProjectionWall() {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(WALL_SURFACE.x, WALL_SURFACE.y, WALL_SURFACE.width, WALL_SURFACE.height);
+    ctx.clip();
+
+    ctx.fillStyle = "rgba(18, 31, 37, 0.46)";
+    ctx.fillRect(WALL_SURFACE.x, WALL_SURFACE.y, WALL_SURFACE.width, WALL_SURFACE.height);
+
+    ctx.beginPath();
+    targetPath.forEach((point, index) => {
+      const projected = mapMiniatureToProjection(point.x, point.y);
+      if (index === 0) ctx.moveTo(projected.x, projected.y);
+      else ctx.lineTo(projected.x, projected.y);
+    });
+    ctx.closePath();
+    ctx.setLineDash([7, 6]);
+    ctx.strokeStyle = "rgba(231, 186, 105, 0.82)";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    drawProjectedTrace();
+
+    const linkage = getPlayerLinkagePositions(0, 0);
+    const hub = mapMiniatureToProjection(0, 0);
+    const primaryTip = mapMiniatureToProjection(linkage.x1, linkage.y1);
+    const endEffector = mapMiniatureToProjection(linkage.x2, linkage.y2);
+    const secondaryWorldAngle = gameState.playerAngle + gameState.secondaryAngle;
+    drawArm(hub.x, hub.y, primaryTip.x, primaryTip.y, 5);
+    drawArm(primaryTip.x, primaryTip.y, endEffector.x, endEffector.y, 4);
+    drawJoint(primaryTip.x, primaryTip.y, "#e1bd77", 5);
+    drawJoint(hub.x, hub.y, "#e6c27e", 7);
+    drawStylus(endEffector.x, endEffector.y, secondaryWorldAngle, gameState.scaleFactor);
+    ctx.restore();
   }
 
   function drawJoint(x, y, color, radius) {
@@ -297,7 +444,7 @@
     ctx.restore();
   }
 
-  function getPlayerLinkagePositions(originX = CENTER_X, originY = CENTER_Y) {
+  function getPlayerLinkagePositions(originX = BLUEPRINT_CENTER_X, originY = BLUEPRINT_CENTER_Y) {
     return computeLinkageJointPositions({
       originX,
       originY,
@@ -337,8 +484,8 @@
     ctx.lineCap = "butt";
   }
 
-  function drawStylus(x, y, angle) {
-    const shaftLength = 19;
+  function drawStylus(x, y, angle, scale = 1) {
+    const shaftLength = 19 * scale;
     const baseX = x - Math.cos(angle) * shaftLength;
     const baseY = y - Math.sin(angle) * shaftLength;
     ctx.save();
@@ -347,18 +494,18 @@
     ctx.moveTo(baseX, baseY);
     ctx.lineTo(x, y);
     ctx.strokeStyle = "#5d4729";
-    ctx.lineWidth = 5;
+    ctx.lineWidth = 5 * scale;
     ctx.stroke();
     ctx.beginPath();
     ctx.moveTo(baseX + Math.cos(angle) * 3, baseY + Math.sin(angle) * 3);
     ctx.lineTo(x - Math.cos(angle) * 3, y - Math.sin(angle) * 3);
     ctx.strokeStyle = "#e3c27e";
-    ctx.lineWidth = 2;
+    ctx.lineWidth = 2 * scale;
     ctx.stroke();
     ctx.shadowColor = "rgba(105, 220, 226, 0.9)";
     ctx.shadowBlur = 12;
     ctx.beginPath();
-    ctx.arc(x, y, 3.5, 0, TAU);
+    ctx.arc(x, y, 3.5 * scale, 0, TAU);
     ctx.fillStyle = "#9ce9e8";
     ctx.fill();
     ctx.shadowBlur = 0;
@@ -373,34 +520,47 @@
       const previous = tracePoints[index - 1];
       const current = tracePoints[index];
       ctx.beginPath();
-      ctx.moveTo(previous.x - CENTER_X, previous.y - CENTER_Y);
-      ctx.lineTo(current.x - CENTER_X, current.y - CENTER_Y);
+      ctx.moveTo(previous.x, previous.y);
+      ctx.lineTo(current.x, current.y);
       ctx.strokeStyle = `rgba(106, 212, 216, ${age * 0.42})`;
       ctx.lineWidth = 1 + age * 1.2;
       ctx.stroke();
     }
   }
 
+  function drawProjectedTrace() {
+    if (tracePoints.length < 2) return;
+    for (let index = 1; index < tracePoints.length; index += 1) {
+      const age = index / tracePoints.length;
+      const previous = mapMiniatureToProjection(tracePoints[index - 1].x, tracePoints[index - 1].y);
+      const current = mapMiniatureToProjection(tracePoints[index].x, tracePoints[index].y);
+      ctx.beginPath();
+      ctx.moveTo(previous.x, previous.y);
+      ctx.lineTo(current.x, current.y);
+      ctx.strokeStyle = `rgba(104, 226, 224, ${0.16 + age * 0.76})`;
+      ctx.lineWidth = 1.2 + age * 2;
+      ctx.stroke();
+    }
+  }
+
   function drawSideReadouts() {
-    drawText("TIDAL DRIVE", 82, 231, 10, "#75858d", 600);
-    drawText(gameState.tidePhase.toUpperCase(), 82, 253, 16, "#d1b47c", 500);
-    roundedRect(82, 272, 118, 3, 2);
+    drawText("TIDE", 52, 478, 8, "#72858a", 600);
+    drawText(gameState.tidePhase.toUpperCase(), 86, 478, 9, "#d1b47c", 600);
+    roundedRect(52, 490, 98, 3, 2);
     ctx.fillStyle = "rgba(207, 174, 116, 0.18)";
     ctx.fill();
-    roundedRect(82, 272, 118 * gameState.tideProgress, 3, 2);
+    roundedRect(52, 490, 98 * gameState.tideProgress, 3, 2);
     ctx.fillStyle = "#c7a76b";
     ctx.fill();
-    drawText("CYCLE", 82, 292, 9, "#657680", 500);
 
-    drawText("LINK TENSION", 760, 231, 10, "#75858d", 600);
-    drawText(`${Math.round(gameState.stability * 100)}%`, 760, 253, 17, "#a9d2ce", 500);
-    roundedRect(760, 272, 118, 3, 2);
+    drawText("LINK TENSION", 365, 478, 8, "#72858a", 600);
+    drawText(`${Math.round(gameState.stability * 100)}%`, 895, 478, 9, "#a9d2ce", 600, "right");
+    roundedRect(365, 490, 530, 3, 2);
     ctx.fillStyle = "rgba(116, 196, 203, 0.15)";
     ctx.fill();
-    roundedRect(760, 272, 118 * gameState.stability, 3, 2);
+    roundedRect(365, 490, 530 * gameState.stability, 3, 2);
     ctx.fillStyle = gameState.stability < 0.28 ? "#c97d68" : "#6cb8b8";
     ctx.fill();
-    drawText("ALIGNMENT", 760, 292, 9, "#657680", 500);
   }
 
   function drawFooter() {
@@ -410,7 +570,7 @@
     ctx.lineTo(890, 518);
     ctx.stroke();
     drawText("A / D  OR  ← / →", 480, 542, 10, "#c2ad83", 600, "center");
-    drawText("ROTATE THE BLUE LINK  ·  FOLLOW THE GOLD REFERENCE", 480, 562, 9, "#6f7e86", 500, "center");
+    drawText("TRACE THE BLUEPRINT WITH THE MINIATURE NIB  ·  WATCH THE SCALED WALL", 480, 562, 9, "#6f7e86", 500, "center");
   }
 
   function drawOverlay() {
@@ -459,7 +619,9 @@
   function render() {
     drawBackground();
     drawHeader();
+    drawPlayfieldPanels();
     drawOrbit();
+    drawProjectionWall();
     drawSideReadouts();
     drawFooter();
     drawOverlay();
