@@ -44,7 +44,15 @@
     pinContacts: [],
     visualTime: 0,
     leftHeld: false,
-    rightHeld: false
+    rightHeld: false,
+    upHeld: false,
+    downHeld: false,
+    fineHeld: false,
+    boostHeld: false,
+    clutchHeld: false,
+    pointerSteering: false,
+    pointerAngle: -Math.PI / 2,
+    pointerId: null
   };
   const tracePoints = [];
   const targetPath = Array.from({ length: 361 }, (_, index) => {
@@ -79,6 +87,11 @@
   const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
   const angleDifference = (from, to) =>
     Math.atan2(Math.sin(to - from), Math.cos(to - from));
+
+  function approachAngle(current, target, maximumStep) {
+    const difference = angleDifference(current, target);
+    return current + clamp(difference, -maximumStep, maximumStep);
+  }
 
   function computeLinkageJointPositions({
     originX,
@@ -170,10 +183,21 @@
     gameState.coveredCheckpointCount = 0;
     gameState.checkpointHits.fill(false);
     gameState.pinContacts.fill(false);
-    gameState.leftHeld = false;
-    gameState.rightHeld = false;
+    clearControls();
     tracePoints.length = 0;
     canvas.focus();
+  }
+
+  function clearControls() {
+    gameState.leftHeld = false;
+    gameState.rightHeld = false;
+    gameState.upHeld = false;
+    gameState.downHeld = false;
+    gameState.fineHeld = false;
+    gameState.boostHeld = false;
+    gameState.clutchHeld = false;
+    gameState.pointerSteering = false;
+    gameState.pointerId = null;
   }
 
   function update(dt) {
@@ -194,12 +218,26 @@
 
     const direction = gameState.tidePhase === "ebb" ? 1 : -1;
     const targetSpeed = gameState.level === 1 ? 0.56 : 0.72;
-    const playerSpeed = gameState.level === 1 ? 2.05 : 2.4;
-    gameState.targetAngle += direction * targetSpeed * dt;
-    gameState.secondaryAngle += direction * (gameState.level === 1 ? 0.74 : 0.92) * dt;
+    const playerSpeed = gameState.level === 1 ? 2.6 : 3;
+    const precisionMultiplier = gameState.fineHeld ? 0.32 : gameState.boostHeld ? 1.9 : 1;
+    if (!gameState.clutchHeld) {
+      gameState.targetAngle += direction * targetSpeed * dt;
+      gameState.secondaryAngle += direction * (gameState.level === 1 ? 0.74 : 0.92) * dt;
+    }
 
-    if (gameState.leftHeld !== gameState.rightHeld) {
-      gameState.playerAngle += (gameState.rightHeld ? 1 : -1) * playerSpeed * dt;
+    const primaryInput = Number(gameState.rightHeld) - Number(gameState.leftHeld);
+    const secondaryInput = Number(gameState.downHeld) - Number(gameState.upHeld);
+    if (gameState.pointerSteering) {
+      gameState.playerAngle = approachAngle(
+        gameState.playerAngle,
+        gameState.pointerAngle,
+        3.6 * precisionMultiplier * dt
+      );
+    } else if (primaryInput !== 0) {
+      gameState.playerAngle += primaryInput * playerSpeed * precisionMultiplier * dt;
+    }
+    if (secondaryInput !== 0) {
+      gameState.secondaryAngle += secondaryInput * 2 * precisionMultiplier * dt;
     }
 
     const error = Math.abs(angleDifference(gameState.playerAngle, gameState.targetAngle));
@@ -692,6 +730,14 @@
   function drawSideReadouts() {
     drawText("TIDE", 52, 478, 8, "#72858a", 600);
     drawText(gameState.tidePhase.toUpperCase(), 86, 478, 9, "#d1b47c", 600);
+    const controlMode = gameState.pointerSteering
+      ? "DRAG STEER"
+      : gameState.fineHeld
+        ? "FINE MODE"
+        : gameState.boostHeld
+          ? "BOOST"
+          : gameState.clutchHeld ? "CLUTCH" : "KEY STEER";
+    drawText(controlMode, 320, 478, 8, "#86c7cd", 600, "right");
     roundedRect(52, 490, 98, 3, 2);
     ctx.fillStyle = "rgba(207, 174, 116, 0.18)";
     ctx.fill();
@@ -735,8 +781,9 @@
     ctx.moveTo(70, 518);
     ctx.lineTo(890, 518);
     ctx.stroke();
-    drawText("A / D  OR  ← / →", 480, 542, 10, "#c2ad83", 600, "center");
-    drawText("TRACE THE BLUEPRINT  ·  AVOID RED PINS  ·  KEEP THE NIB INSIDE THE WALL", 480, 562, 9, "#6f7e86", 500, "center");
+    drawText("A / D OR ← / →  PRIMARY ARM  ·  W / S OR ↑ / ↓  SECONDARY ARM", 480, 535, 8, "#c2ad83", 600, "center");
+    drawText("Q FINE  ·  E BOOST  ·  SPACE CLUTCH  ·  DRAG IN BLUEPRINT TO STEER", 480, 550, 8, "#9aabac", 500, "center");
+    drawText("TRACE TARGET  ·  AVOID RED PINS  ·  KEEP THE NIB INSIDE THE WALL", 480, 567, 8, "#6f7e86", 500, "center");
   }
 
   function drawOverlay() {
@@ -779,7 +826,7 @@
     ctx.strokeStyle = "rgba(213, 181, 123, 0.65)";
     ctx.stroke();
     drawText(isTitle ? "ENGAGE INSTRUMENT" : "PLAY AGAIN", WIDTH / 2, buttonY + buttonHeight / 2, 11, "#e0c78f", 600, "center");
-    drawText(isTitle ? "ARROW KEYS OR A / D TO ROTATE" : "PRESS ENTER OR SELECT ABOVE", WIDTH / 2, 433, 9, "#74858c", 500, "center");
+    drawText(isTitle ? "A / D STEER  ·  W / S TRIM  ·  Q / E FINE / BOOST  ·  SPACE CLUTCH" : "PRESS ENTER OR SELECT ABOVE", WIDTH / 2, 433, 8, "#74858c", 500, "center");
   }
 
   function render() {
@@ -810,32 +857,85 @@
 
   canvas.addEventListener("keydown", (event) => {
     const key = event.key.toLowerCase();
-    if (key === "arrowleft" || key === "arrowright" || key === " ") event.preventDefault();
+    if (key.startsWith("arrow") || key === " ") event.preventDefault();
+    if (gameState.mode !== "playing") {
+      if (key === "enter" || key === " ") activate();
+      return;
+    }
+
     if (key === "arrowleft" || key === "a") gameState.leftHeld = true;
     if (key === "arrowright" || key === "d") gameState.rightHeld = true;
-    if (key === "enter" || key === " ") activate();
+    if (key === "arrowup" || key === "w") gameState.upHeld = true;
+    if (key === "arrowdown" || key === "s") gameState.downHeld = true;
+    if (key === "q") gameState.fineHeld = true;
+    if (key === "e") gameState.boostHeld = true;
+    if (key === " ") gameState.clutchHeld = true;
   });
 
   canvas.addEventListener("keyup", (event) => {
     const key = event.key.toLowerCase();
+    if (key.startsWith("arrow") || key === " ") event.preventDefault();
     if (key === "arrowleft" || key === "a") gameState.leftHeld = false;
     if (key === "arrowright" || key === "d") gameState.rightHeld = false;
+    if (key === "arrowup" || key === "w") gameState.upHeld = false;
+    if (key === "arrowdown" || key === "s") gameState.downHeld = false;
+    if (key === "q") gameState.fineHeld = false;
+    if (key === "e") gameState.boostHeld = false;
+    if (key === " ") gameState.clutchHeld = false;
   });
 
-  canvas.addEventListener("blur", () => {
-    gameState.leftHeld = false;
-    gameState.rightHeld = false;
-  });
+  canvas.addEventListener("blur", clearControls);
+
+  function updatePointerAngle(event) {
+    const bounds = canvas.getBoundingClientRect();
+    if (!bounds.width || !bounds.height) return;
+    const x = (event.clientX - bounds.left) * WIDTH / bounds.width;
+    const y = (event.clientY - bounds.top) * HEIGHT / bounds.height;
+    const offsetX = x - BLUEPRINT_CENTER_X;
+    const offsetY = y - BLUEPRINT_CENTER_Y;
+    if (offsetX * offsetX + offsetY * offsetY < 12 * 12) return;
+    gameState.pointerAngle = Math.atan2(offsetY, offsetX);
+  }
 
   canvas.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0 && event.pointerType !== "touch") return;
     const bounds = canvas.getBoundingClientRect();
+    if (!bounds.width || !bounds.height) return;
     const x = (event.clientX - bounds.left) * WIDTH / bounds.width;
     const y = (event.clientY - bounds.top) * HEIGHT / bounds.height;
     if (gameState.mode !== "playing" && x >= 357 && x <= 603 && y >= 351 && y <= 400) {
       activate();
+    } else if (
+      gameState.mode === "playing" &&
+      x >= BLUEPRINT_PANEL.x && x <= BLUEPRINT_PANEL.x + BLUEPRINT_PANEL.width &&
+      y >= BLUEPRINT_PANEL.y && y <= BLUEPRINT_PANEL.y + BLUEPRINT_PANEL.height
+    ) {
+      gameState.pointerSteering = true;
+      gameState.pointerId = event.pointerId;
+      updatePointerAngle(event);
+      if (typeof canvas.setPointerCapture === "function") {
+        canvas.setPointerCapture(event.pointerId);
+      }
+      event.preventDefault();
     }
     canvas.focus();
   });
+
+  canvas.addEventListener("pointermove", (event) => {
+    if (gameState.pointerSteering && event.pointerId === gameState.pointerId) {
+      updatePointerAngle(event);
+    }
+  });
+
+  function stopPointerSteering(event) {
+    if (event.pointerId !== gameState.pointerId) return;
+    gameState.pointerSteering = false;
+    gameState.pointerId = null;
+  }
+
+  canvas.addEventListener("pointerup", stopPointerSteering);
+  canvas.addEventListener("pointercancel", stopPointerSteering);
+  canvas.addEventListener("lostpointercapture", stopPointerSteering);
 
   canvas.focus();
   requestAnimationFrame(frame);
