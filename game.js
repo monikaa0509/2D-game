@@ -53,6 +53,14 @@
     retrogradeCollision: false,
     retrogradeFlash: 0,
     retrogradeSlip: 0,
+    collisionFlash: 0,
+    screenShakeTime: 0,
+    screenShakeDuration: 0.24,
+    screenShakeMagnitude: 0,
+    hitStopRemaining: 0,
+    visualIntegrity: 1,
+    accuracySparkCooldown: 0,
+    sparkParticles: [],
     retrogradeAngles: [],
     retrogradeContacts: [],
     retrogradeCooldowns: [],
@@ -150,6 +158,7 @@
       let phase;
       let progress;
       let motionDirection;
+      let dwellEndpoint = null;
 
       if (cycleTime < planet.forwardDuration) {
         phase = "forward";
@@ -159,6 +168,7 @@
         motionDirection = Math.sign(planet.sweepAngle);
       } else if (cycleTime < planet.forwardDuration + planet.forwardDwell) {
         phase = "dwell";
+        dwellEndpoint = "outer";
         progress = (cycleTime - planet.forwardDuration) / planet.forwardDwell;
         angle = planet.baseAngle + planet.sweepAngle;
         motionDirection = 0;
@@ -170,6 +180,7 @@
         motionDirection = -Math.sign(planet.sweepAngle);
       } else {
         phase = "dwell";
+        dwellEndpoint = "base";
         progress = (
           cycleTime - planet.forwardDuration - planet.forwardDwell - planet.retrogradeDuration
         ) / planet.retrogradeDwell;
@@ -183,6 +194,8 @@
         phase,
         progress,
         motionDirection,
+        dwellEndpoint,
+        telegraph: phase === "dwell" && dwellEndpoint === "outer",
         tip: {
           x: planet.anchor.x + Math.cos(angle) * planet.armLength,
           y: planet.anchor.y + Math.sin(angle) * planet.armLength
@@ -302,6 +315,13 @@
     gameState.pinContacts.fill(false);
     gameState.retrogradeFlash = 0;
     gameState.retrogradeSlip = 0;
+    gameState.collisionFlash = 0;
+    gameState.screenShakeTime = 0;
+    gameState.screenShakeMagnitude = 0;
+    gameState.hitStopRemaining = 0;
+    gameState.visualIntegrity = 1;
+    gameState.accuracySparkCooldown = 0;
+    gameState.sparkParticles.length = 0;
     gameState.retrogradeAngles = getRetrogradeArmStates(0).map((planet) => planet.angle);
     gameState.retrogradeContacts.fill(false);
     gameState.retrogradeCooldowns.fill(0);
@@ -322,16 +342,75 @@
     gameState.pointerId = null;
   }
 
+  function updateVisualEffects(dt) {
+    gameState.retrogradeFlash = Math.max(0, gameState.retrogradeFlash - dt);
+    gameState.collisionFlash = Math.max(0, gameState.collisionFlash - dt);
+    gameState.screenShakeTime = Math.max(0, gameState.screenShakeTime - dt);
+    if (gameState.screenShakeTime === 0) gameState.screenShakeMagnitude = 0;
+    gameState.accuracySparkCooldown = Math.max(0, gameState.accuracySparkCooldown - dt);
+    gameState.visualIntegrity += (gameState.integrity - gameState.visualIntegrity) *
+      (1 - Math.exp(-dt * 5));
+
+    for (const spark of gameState.sparkParticles) {
+      spark.x += spark.vx * dt;
+      spark.y += spark.vy * dt;
+      spark.vy += 14 * dt;
+      spark.life -= dt;
+    }
+    gameState.sparkParticles = gameState.sparkParticles.filter((spark) => spark.life > 0);
+  }
+
+  function spawnSparkBurst(x, y, impact = false) {
+    const particleCount = impact ? 8 : 5;
+    for (let index = 0; index < particleCount; index += 1) {
+      const angle = (index / particleCount) * TAU + gameState.visualTime * 0.7;
+      const speed = (impact ? 32 : 20) + (index % 3) * 5;
+      const life = (impact ? 0.3 : 0.22) + (index % 3) * 0.035;
+      gameState.sparkParticles.push({
+        x,
+        y,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed,
+        life,
+        maxLife: life,
+        radius: impact ? 1.7 : 1.25,
+        color: impact
+          ? index % 2 === 0 ? "#ff9278" : "#f0c17c"
+          : index % 2 === 0 ? "#9ce9e8" : "#e8ce8e"
+      });
+    }
+    if (gameState.sparkParticles.length > 96) {
+      gameState.sparkParticles.splice(0, gameState.sparkParticles.length - 96);
+    }
+  }
+
+  function triggerCollisionFeedback(x, y, strong) {
+    const alreadyShaking = gameState.screenShakeTime > 0;
+    const duration = strong ? 0.24 : 0.17;
+    gameState.collisionFlash = Math.max(gameState.collisionFlash, strong ? 0.48 : 0.34);
+    gameState.screenShakeDuration = Math.max(alreadyShaking ? gameState.screenShakeTime : 0, duration);
+    gameState.screenShakeTime = Math.max(gameState.screenShakeTime, duration);
+    gameState.screenShakeMagnitude = Math.max(alreadyShaking ? gameState.screenShakeMagnitude : 0, strong ? 3.2 : 1.8);
+    gameState.hitStopRemaining = Math.max(gameState.hitStopRemaining, strong ? 0.06 : 0.035);
+    gameState.accuracySparkCooldown = Math.max(gameState.accuracySparkCooldown, 0.12);
+    spawnSparkBurst(x, y, true);
+  }
+
   function update(dt) {
     gameState.visualTime += dt;
+    updateVisualEffects(dt);
     if (gameState.mode !== "playing") {
       gameState.secondaryAngle += 0.22 * dt;
       return;
     }
 
+    if (gameState.hitStopRemaining > 0) {
+      gameState.hitStopRemaining = Math.max(0, gameState.hitStopRemaining - dt);
+      return;
+    }
+
     const previousPlayerAngle = gameState.playerAngle;
     const previousSecondaryAngle = gameState.secondaryAngle;
-    gameState.retrogradeFlash = Math.max(0, gameState.retrogradeFlash - dt);
     gameState.retrogradeSlip = Math.max(0, gameState.retrogradeSlip - dt);
     gameState.retrogradeCooldowns = gameState.retrogradeCooldowns.map(
       (cooldown) => Math.max(0, cooldown - dt)
@@ -560,6 +639,7 @@
         gameState.retrogradeSlip = 0.72;
         gameState.retrogradeFlash = 0.62;
         gameState.retrogradeCooldowns[index] = 0.85;
+        triggerCollisionFeedback(linkage.x2, linkage.y2, true);
       }
 
       gameState.retrogradeContacts[index] = contact;
@@ -611,12 +691,16 @@
     gameState.offTrackError = distanceToTargetPath(linkage.x2, linkage.y2) * gameState.scaleFactor;
 
     let pinCollision = false;
+    let newPinContact = false;
     for (let index = 0; index < obstaclePins.length; index += 1) {
       const pin = obstaclePins[index];
       const deltaX = linkage.x2 - pin.x;
       const deltaY = linkage.y2 - pin.y;
       const contact = deltaX * deltaX + deltaY * deltaY <= pin.radius * pin.radius;
-      if (contact && !gameState.pinContacts[index]) gameState.integrity -= 0.14;
+      if (contact && !gameState.pinContacts[index]) {
+        gameState.integrity -= 0.14;
+        newPinContact = true;
+      }
       gameState.pinContacts[index] = contact;
       pinCollision = pinCollision || contact;
     }
@@ -629,8 +713,12 @@
       projectedNib.x > WALL_SURFACE.x + WALL_SURFACE.width - wallPadding ||
       projectedNib.y < WALL_SURFACE.y + wallPadding ||
       projectedNib.y > WALL_SURFACE.y + WALL_SURFACE.height - wallPadding;
-    if (wallCollision && !gameState.wallCollision) gameState.integrity -= 0.18;
+    const newWallContact = wallCollision && !gameState.wallCollision;
+    if (newWallContact) gameState.integrity -= 0.18;
     gameState.wallCollision = wallCollision;
+    if (newPinContact || newWallContact) {
+      triggerCollisionFeedback(linkage.x2, linkage.y2, false);
+    }
 
     if (pinCollision) gameState.integrity -= 0.14 * dt;
     if (wallCollision) gameState.integrity -= 0.26 * dt;
@@ -645,6 +733,13 @@
       gameState.integrity += 0.025 * dt;
     }
     gameState.integrity = clamp(gameState.integrity, 0, 1);
+    if (
+      gameState.offTrackError <= PATH_TOLERANCE_PIXELS &&
+      gameState.accuracySparkCooldown <= 0
+    ) {
+      spawnSparkBurst(linkage.x2, linkage.y2);
+      gameState.accuracySparkCooldown = 0.22;
+    }
   }
 
   function roundedRect(x, y, width, height, radius) {
@@ -701,8 +796,8 @@
     drawText("TIDAL ALIGNMENT INSTRUMENT", 45, 49, 9, "#71818b", 500);
 
     const status = gameState.mode === "playing"
-      ? gameState.retrogradeFlash > 0
-        ? "PLANET STRIKE"
+      ? gameState.collisionFlash > 0
+        ? gameState.retrogradeFlash > 0 ? "PLANET STRIKE" : "IMPACT"
         : gameState.retrogradeSlip > 0
           ? "SLIP"
           : gameState.clutchHeld
@@ -803,6 +898,8 @@
       ctx.stroke();
     }
 
+    drawTideTelegraphRings();
+
     ctx.beginPath();
     targetPath.forEach((point, index) => {
       if (index === 0) ctx.moveTo(point.x, point.y);
@@ -843,6 +940,7 @@
     drawJoint(primaryTip.x, primaryTip.y, "#e1bd77", 6);
     drawStylus(endEffector.x, endEffector.y, secondaryWorldAngle);
     drawJoint(0, 0, "#e6c27e", 9);
+    drawSparkParticles((x, y) => ({ x, y }), 1);
 
     ctx.restore();
   }
@@ -892,6 +990,7 @@
     drawJoint(primaryTip.x, primaryTip.y, "#e1bd77", 5);
     drawJoint(hub.x, hub.y, "#e6c27e", 7);
     drawStylus(endEffector.x, endEffector.y, secondaryWorldAngle, gameState.scaleFactor);
+    drawSparkParticles((x, y) => mapMiniatureToProjection(x, y), gameState.scaleFactor);
     ctx.restore();
   }
 
@@ -902,7 +1001,7 @@
       const planet = planets[index];
       const anchor = mapPoint(planet.anchor.x, planet.anchor.y);
       const tip = mapPoint(planet.tip.x, planet.tip.y);
-      const phaseColor = gameState.retrogradeFlash > 0
+      const phaseColor = gameState.collisionFlash > 0
         ? "#ff684f"
         : planet.phase === "forward"
           ? "#d8b56e"
@@ -927,8 +1026,16 @@
       ctx.setLineDash([]);
 
       drawRetrogradeArm(anchor, tip, phaseColor, scale);
-      drawPlanetGear(anchor.x, anchor.y, planet.pivotRadius * scale, 0, phaseColor, scale);
-      drawPlanetGear(tip.x, tip.y, planet.gearRadius * scale, planet.angle, phaseColor, scale);
+      drawPlanetGear(anchor.x, anchor.y, planet.pivotRadius * scale, 0, phaseColor, scale, false);
+      drawPlanetGear(
+        tip.x,
+        tip.y,
+        planet.gearRadius * scale,
+        planet.angle,
+        phaseColor,
+        scale,
+        planet.telegraph
+      );
 
       if (showPhaseLabels) {
         const label = planet.phase === "forward"
@@ -963,10 +1070,21 @@
     ctx.restore();
   }
 
-  function drawPlanetGear(x, y, radius, angle, color, scale) {
+  function drawPlanetGear(x, y, radius, angle, color, scale, telegraph) {
     ctx.save();
     ctx.translate(x, y);
     ctx.rotate(angle);
+    if (telegraph) {
+      const pulse = 0.42 + 0.48 * (0.5 + 0.5 * Math.sin(gameState.visualTime * 13));
+      ctx.beginPath();
+      ctx.arc(0, 0, radius * 1.65, 0, TAU);
+      ctx.strokeStyle = `rgba(255, 177, 105, ${pulse})`;
+      ctx.lineWidth = Math.max(0.8, scale);
+      ctx.shadowColor = "#ffb169";
+      ctx.shadowBlur = 5 * scale;
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+    }
     ctx.beginPath();
     for (let index = 0; index < 32; index += 1) {
       const tooth = index % 4 === 0 || index % 4 === 1;
@@ -995,8 +1113,45 @@
     ctx.restore();
   }
 
+  function drawTideTelegraphRings() {
+    if (!gameState.tideWarning) return;
+    const pulse = 0.45 + 0.45 * (0.5 + 0.5 * Math.sin(gameState.visualTime * 12));
+    const color = gameState.tidePhase === "ebb"
+      ? `rgba(136, 224, 216, ${pulse})`
+      : `rgba(237, 186, 113, ${pulse})`;
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.shadowColor = color;
+    ctx.shadowBlur = 5;
+    for (let index = 0; index < 2; index += 1) {
+      ctx.beginPath();
+      ctx.arc(0, 0, ORBIT_RADIUS + 7 + index * 8 + pulse * (index === 0 ? 2 : -2), 0, TAU);
+      ctx.lineWidth = index === 0 ? 1.5 : 1;
+      ctx.setLineDash(index === 0 ? [] : [3, 5]);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+    ctx.restore();
+  }
+
+  function drawSparkParticles(mapPoint, scale) {
+    for (const spark of gameState.sparkParticles) {
+      const point = mapPoint(spark.x, spark.y);
+      ctx.save();
+      ctx.globalAlpha = clamp(spark.life / spark.maxLife, 0, 1);
+      ctx.shadowColor = spark.color;
+      ctx.shadowBlur = 5 * scale;
+      ctx.fillStyle = spark.color;
+      ctx.beginPath();
+      ctx.arc(point.x, point.y, spark.radius * scale, 0, TAU);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
   function drawJoint(x, y, color, radius) {
     ctx.save();
+    color = mixHexColors(color, "#b95750", clamp((0.82 - gameState.visualIntegrity) / 0.82, 0, 1) * 0.72);
     ctx.beginPath();
     ctx.arc(x, y, radius + 3, 0, TAU);
     ctx.fillStyle = "#0a151d";
@@ -1019,6 +1174,15 @@
     ctx.fillStyle = "#17242a";
     ctx.fill();
     ctx.restore();
+  }
+
+  function mixHexColors(from, to, amount) {
+    const channels = [1, 3, 5].map((offset) => {
+      const start = parseInt(from.slice(offset, offset + 2), 16);
+      const end = parseInt(to.slice(offset, offset + 2), 16);
+      return Math.round(start + (end - start) * amount);
+    });
+    return `rgb(${channels[0]}, ${channels[1]}, ${channels[2]})`;
   }
 
   function drawObstaclePin(x, y, radius, active) {
@@ -1055,6 +1219,7 @@
 
   function drawArm(x1, y1, x2, y2, width) {
     ctx.lineCap = "round";
+    const stress = clamp((0.82 - gameState.visualIntegrity) / 0.82, 0, 1);
     ctx.beginPath();
     ctx.moveTo(x1, y1);
     ctx.lineTo(x2, y2);
@@ -1063,9 +1228,9 @@
     ctx.stroke();
 
     const brass = ctx.createLinearGradient(x1, y1, x2, y2);
-    brass.addColorStop(0, "#80623a");
-    brass.addColorStop(0.48, "#e0bd78");
-    brass.addColorStop(1, "#967445");
+    brass.addColorStop(0, mixHexColors("#80623a", "#78494a", stress));
+    brass.addColorStop(0.48, mixHexColors("#e0bd78", "#d66f61", stress));
+    brass.addColorStop(1, mixHexColors("#967445", "#71434b", stress));
     ctx.beginPath();
     ctx.moveTo(x1, y1);
     ctx.lineTo(x2, y2);
@@ -1177,8 +1342,11 @@
     ctx.fill();
 
     const retrogradeImpact = gameState.retrogradeFlash > 0;
+    const collisionImpact = gameState.collisionFlash > 0;
     const errorLabel = retrogradeImpact
       ? "PLANET STRIKE"
+      : collisionImpact
+        ? "IMPACT"
       : gameState.retrogradeCollision
         ? "GEAR CONTACT"
         : gameState.pinCollision
@@ -1186,7 +1354,7 @@
           : gameState.wallCollision
             ? "WALL LIMIT"
             : `OFFTRACK ${Math.round(gameState.offTrackError)} PX`;
-    const errorColor = retrogradeImpact || gameState.retrogradeCollision ||
+    const errorColor = retrogradeImpact || collisionImpact || gameState.retrogradeCollision ||
       gameState.pinCollision || gameState.wallCollision ? "#ef8d78" : "#c98b70";
     drawText(errorLabel, 545, 478, 8, errorColor, 600);
     roundedRect(545, 490, 155, 3, 2);
@@ -1217,7 +1385,7 @@
   }
 
   function drawImpactFeedback() {
-    if (gameState.retrogradeFlash <= 0) return;
+    if (gameState.collisionFlash <= 0) return;
     const pulse = 0.45 + 0.35 * Math.sin(gameState.visualTime * 28);
     ctx.save();
     ctx.strokeStyle = `rgba(255, 91, 70, ${pulse})`;
@@ -1283,10 +1451,20 @@
   function render() {
     drawBackground();
     drawHeader();
+    ctx.save();
+    if (gameState.screenShakeTime > 0) {
+      const amount = gameState.screenShakeMagnitude *
+        (gameState.screenShakeTime / gameState.screenShakeDuration);
+      ctx.translate(
+        Math.sin(gameState.visualTime * 83) * amount,
+        Math.cos(gameState.visualTime * 67) * amount * 0.62
+      );
+    }
     drawPlayfieldPanels();
     drawOrbit();
     drawProjectionWall();
     drawImpactFeedback();
+    ctx.restore();
     drawSideReadouts();
     drawFooter();
     drawOverlay();
