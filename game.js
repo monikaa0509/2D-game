@@ -17,6 +17,7 @@
   const ORBIT_RADIUS = 105;
   const PRIMARY_ARM_LENGTH = 40;
   const SECONDARY_ARM_LENGTH = 22;
+  const MAX_LINKAGE_REACH = PRIMARY_ARM_LENGTH + SECONDARY_ARM_LENGTH;
   const TARGET_PATH_SIZE = 3.4;
   const CONFIG = Object.freeze({
     frameDeltaLimit: 0.05,
@@ -139,6 +140,7 @@
     pointerId: null
   };
   const tracePoints = [];
+  const pressedKeys = new Set();
   const targetPath = Array.from({ length: 361 }, (_, index) => {
     const angle = (index / 360) * TAU;
     const sine = Math.sin(angle);
@@ -181,6 +183,37 @@
   });
 
   const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+  const getWallPadding = (scaleFactor = gameState.scaleFactor) =>
+    Math.max(6, 3.5 * scaleFactor + 2);
+  const isOutsideWall = (point, padding) =>
+    point.x < WALL_SURFACE.x + padding ||
+    point.x > WALL_SURFACE.x + WALL_SURFACE.width - padding ||
+    point.y < WALL_SURFACE.y + padding ||
+    point.y > WALL_SURFACE.y + WALL_SURFACE.height - padding;
+  const clampProjectionPoint = (point, padding) => ({
+    x: clamp(point.x, WALL_SURFACE.x + padding, WALL_SURFACE.x + WALL_SURFACE.width - padding),
+    y: clamp(point.y, WALL_SURFACE.y + padding, WALL_SURFACE.y + WALL_SURFACE.height - padding)
+  });
+  function findMaximumSafeProjectionScale() {
+    let low = 0;
+    let high = 16;
+    const availableWidth = Math.min(
+      WALL_CENTER_X - WALL_SURFACE.x,
+      WALL_SURFACE.x + WALL_SURFACE.width - WALL_CENTER_X
+    );
+    const availableHeight = Math.min(
+      WALL_CENTER_Y - WALL_SURFACE.y,
+      WALL_SURFACE.y + WALL_SURFACE.height - WALL_CENTER_Y
+    );
+    for (let iteration = 0; iteration < 32; iteration += 1) {
+      const scale = (low + high) / 2;
+      const extent = MAX_LINKAGE_REACH * scale + getWallPadding(scale);
+      if (extent <= availableWidth && extent <= availableHeight) low = scale;
+      else high = scale;
+    }
+    return low;
+  }
+  const MAX_SAFE_PROJECTION_SCALE = findMaximumSafeProjectionScale();
   const getLevelConfig = () => gameState.level === 1 ? CONFIG.level1 : CONFIG.level2;
   const getPathTolerance = () => getLevelConfig().pathTolerancePixels;
   const getCoverageGoal = () => getLevelConfig().coverageGoal;
@@ -263,6 +296,12 @@
     primaryLength,
     secondaryLength
   }) {
+    if (
+      ![originX, originY, primaryAngle, secondaryRelativeAngle, primaryLength, secondaryLength]
+        .every(Number.isFinite)
+    ) {
+      throw new RangeError("Linkage positions require finite coordinates, angles, and lengths.");
+    }
     const x1 = originX + Math.cos(primaryAngle) * primaryLength;
     const y1 = originY + Math.sin(primaryAngle) * primaryLength;
     const endAngle = primaryAngle + secondaryRelativeAngle;
@@ -303,8 +342,27 @@
         !Number.isFinite(offsetX) || !Number.isFinite(offsetY)) {
       throw new RangeError("Projection scale must be positive and offsets must be finite.");
     }
-    gameState.scaleFactor = scaleFactor;
-    gameState.projectionOffset = { x: offsetX, y: offsetY };
+    const safeScale = clamp(scaleFactor, 0.1, MAX_SAFE_PROJECTION_SCALE);
+    const padding = getWallPadding(safeScale);
+    const maxOffsetX = Math.max(
+      0,
+      Math.min(
+        WALL_CENTER_X - WALL_SURFACE.x,
+        WALL_SURFACE.x + WALL_SURFACE.width - WALL_CENTER_X
+      ) - padding - MAX_LINKAGE_REACH * safeScale
+    );
+    const maxOffsetY = Math.max(
+      0,
+      Math.min(
+        WALL_CENTER_Y - WALL_SURFACE.y,
+        WALL_SURFACE.y + WALL_SURFACE.height - WALL_CENTER_Y
+      ) - padding - MAX_LINKAGE_REACH * safeScale
+    );
+    gameState.scaleFactor = safeScale;
+    gameState.projectionOffset = {
+      x: clamp(offsetX, -maxOffsetX, maxOffsetX),
+      y: clamp(offsetY, -maxOffsetY, maxOffsetY)
+    };
   }
 
   window.OrreryPantograph = Object.freeze({
@@ -345,6 +403,9 @@
   });
 
   function startGame(level = 1) {
+    if (level !== 1 && level !== 2) {
+      throw new RangeError("Level must be 1 or 2.");
+    }
     gameState.mode = "playing";
     gameState.level = level;
     gameState.elapsedTime = 0;
@@ -405,7 +466,7 @@
   }
 
   function finishRun(mode, reason) {
-    if (gameState.mode !== "playing") return;
+    if (gameState.mode !== "playing" || (mode !== "win" && mode !== "lose")) return;
     gameState.mode = mode;
     gameState.endReason = reason;
     gameState.finalStats = {
@@ -421,6 +482,7 @@
   }
 
   function clearControls() {
+    pressedKeys.clear();
     gameState.leftHeld = false;
     gameState.rightHeld = false;
     gameState.upHeld = false;
@@ -431,6 +493,16 @@
     gameState.pointerSteering = false;
     gameState.pointerId = null;
     gameState.pointerAngle = gameState.playerAngle;
+  }
+
+  function syncKeyboardControls() {
+    gameState.leftHeld = pressedKeys.has("a") || pressedKeys.has("arrowleft");
+    gameState.rightHeld = pressedKeys.has("d") || pressedKeys.has("arrowright");
+    gameState.upHeld = pressedKeys.has("w") || pressedKeys.has("arrowup");
+    gameState.downHeld = pressedKeys.has("s") || pressedKeys.has("arrowdown");
+    gameState.fineHeld = pressedKeys.has("q");
+    gameState.boostHeld = pressedKeys.has("e");
+    gameState.clutchHeld = pressedKeys.has(" ");
   }
 
   function updateVisualEffects(dt) {
@@ -628,7 +700,7 @@
     const linkage = getPlayerLinkagePositions(0, 0);
     tracePoints.push({ x: linkage.x2, y: linkage.y2 });
     if (tracePoints.length > 180) tracePoints.shift();
-    updatePathValidation(dt, linkage);
+    updatePathValidation(dt, linkage, previousPlayerAngle, previousSecondaryAngle);
 
     if (gameState.integrity <= 0) {
       finishRun("lose", "integrity");
@@ -672,6 +744,10 @@
   }
 
   function advanceToLevelTwo() {
+    if (
+      gameState.level !== 1 ||
+      (gameState.mode !== "playing" && gameState.mode !== "win")
+    ) return;
     gameState.mode = "playing";
     gameState.level = 2;
     gameState.endReason = null;
@@ -885,16 +961,52 @@
     return Math.sqrt(minimumSquaredDistance);
   }
 
-  function updatePathValidation(dt, linkage) {
+  function getNibSweep(previousPlayerAngle, previousSecondaryAngle, linkage) {
+    const playerDelta = angleDifference(previousPlayerAngle, gameState.playerAngle);
+    const secondaryDelta = angleDifference(previousSecondaryAngle, gameState.secondaryAngle);
+    const sampleCount = Math.max(
+      1,
+      Math.ceil(Math.max(Math.abs(playerDelta), Math.abs(secondaryDelta)) /
+        CONFIG.hazards.retrograde.sampleAngleStep)
+    );
+    const samples = [];
+    for (let index = 0; index <= sampleCount; index += 1) {
+      const progress = index / sampleCount;
+      const pose = computeLinkageJointPositions({
+        originX: 0,
+        originY: 0,
+        primaryAngle: previousPlayerAngle + playerDelta * progress,
+        secondaryRelativeAngle: previousSecondaryAngle + secondaryDelta * progress,
+        primaryLength: PRIMARY_ARM_LENGTH,
+        secondaryLength: SECONDARY_ARM_LENGTH
+      });
+      samples.push({ x: pose.x2, y: pose.y2 });
+    }
+    if (samples.length > 0) {
+      samples[samples.length - 1] = { x: linkage.x2, y: linkage.y2 };
+    }
+    return samples;
+  }
+
+  function sweptPathWithinDistanceSquared(point, samples, distanceSquared) {
+    for (let index = 1; index < samples.length; index += 1) {
+      if (pointToSegmentDistanceSquared(point, samples[index - 1], samples[index]) <= distanceSquared) {
+        return true;
+      }
+    }
+    return samples.length === 1 &&
+      pointToSegmentDistanceSquared(point, samples[0], samples[0]) <= distanceSquared;
+  }
+
+  function updatePathValidation(dt, linkage, previousPlayerAngle, previousSecondaryAngle) {
     const localTolerance = getPathTolerance() / gameState.scaleFactor;
     const toleranceSquared = localTolerance * localTolerance;
+    const nibSweep = getNibSweep(previousPlayerAngle, previousSecondaryAngle, linkage);
     if (gameState.level === 1) {
       for (let index = 0; index < targetCheckpoints.length; index += 1) {
         if (gameState.checkpointHits[index]) continue;
         const checkpoint = targetCheckpoints[index];
-        const deltaX = linkage.x2 - checkpoint.x;
-        const deltaY = linkage.y2 - checkpoint.y;
-        if (deltaX * deltaX + deltaY * deltaY <= toleranceSquared) {
+        if (sweptPathWithinDistanceSquared(checkpoint, nibSweep, toleranceSquared)) {
           gameState.checkpointHits[index] = true;
           gameState.coveredCheckpointCount += 1;
         }
@@ -907,9 +1019,7 @@
       for (let index = 0; index < checkpoints.length; index += 1) {
         if (hits[index]) continue;
         const checkpoint = checkpoints[index];
-        const deltaX = linkage.x2 - checkpoint.x;
-        const deltaY = linkage.y2 - checkpoint.y;
-        if (deltaX * deltaX + deltaY * deltaY <= toleranceSquared) hits[index] = true;
+        if (sweptPathWithinDistanceSquared(checkpoint, nibSweep, toleranceSquared)) hits[index] = true;
       }
       gameState.laneCoverage[lane] = (hits.filter(Boolean).length / checkpoints.length) * 100;
       gameState.coverage = (gameState.laneCoverage.A + gameState.laneCoverage.B) / 2;
@@ -921,9 +1031,11 @@
     if (gameState.level > 1) {
       for (let index = 0; index < obstaclePins.length; index += 1) {
         const pin = obstaclePins[index];
-        const deltaX = linkage.x2 - pin.x;
-        const deltaY = linkage.y2 - pin.y;
-        const contact = deltaX * deltaX + deltaY * deltaY <= pin.radius * pin.radius;
+        const contact = sweptPathWithinDistanceSquared(
+          pin,
+          nibSweep,
+          pin.radius * pin.radius
+        );
         if (contact && !gameState.pinContacts[index]) {
           gameState.integrity -= CONFIG.penalties.pinIntegrityLoss;
           newPinContacts += 1;
@@ -936,13 +1048,10 @@
     }
     gameState.pinCollision = pinCollision;
 
-    const projectedNib = mapMiniatureToProjection(linkage.x2, linkage.y2);
-    const wallPadding = Math.max(6, 3.5 * gameState.scaleFactor + 2);
-    const wallCollision =
-      projectedNib.x < WALL_SURFACE.x + wallPadding ||
-      projectedNib.x > WALL_SURFACE.x + WALL_SURFACE.width - wallPadding ||
-      projectedNib.y < WALL_SURFACE.y + wallPadding ||
-      projectedNib.y > WALL_SURFACE.y + WALL_SURFACE.height - wallPadding;
+    const wallPadding = getWallPadding();
+    const wallCollision = nibSweep.some((point) =>
+      isOutsideWall(mapMiniatureToProjection(point.x, point.y), wallPadding)
+    );
     const newWallContact = wallCollision && !gameState.wallCollision;
     if (newWallContact) {
       gameState.integrity -= CONFIG.penalties.wallIntegrityLoss;
@@ -1354,7 +1463,10 @@
     const linkage = getPlayerLinkagePositions(0, 0);
     const hub = mapMiniatureToProjection(0, 0);
     const primaryTip = mapMiniatureToProjection(linkage.x1, linkage.y1);
-    const endEffector = mapMiniatureToProjection(linkage.x2, linkage.y2);
+    const endEffector = clampProjectionPoint(
+      mapMiniatureToProjection(linkage.x2, linkage.y2),
+      getWallPadding()
+    );
     const secondaryWorldAngle = gameState.playerAngle + gameState.secondaryAngle;
     drawArm(hub.x, hub.y, primaryTip.x, primaryTip.y, 5);
     drawArm(primaryTip.x, primaryTip.y, endEffector.x, endEffector.y, 4);
@@ -2001,8 +2113,13 @@
 
   let previousTime = 0;
   function frame(timestamp) {
-    if (previousTime === 0) previousTime = timestamp;
-    const rawDt = (timestamp - previousTime) / 1000;
+    if (!Number.isFinite(timestamp)) {
+      requestAnimationFrame(frame);
+      return;
+    }
+    const rawDt = previousTime === 0
+      ? 0
+      : Math.max(0, (timestamp - previousTime) / 1000);
     const dt = Math.min(rawDt, CONFIG.frameDeltaLimit);
     previousTime = timestamp;
     update(dt);
@@ -2021,6 +2138,7 @@
   canvas.addEventListener("keydown", (event) => {
     const key = event.key.toLowerCase();
     if (key.startsWith("arrow") || key === " ") event.preventDefault();
+    if (event.repeat && (key === "enter" || key === " " || key === "n")) return;
     if (key === "2" && gameState.mode === "win" && gameState.level === 1) {
       if (!event.repeat) advanceToLevelTwo();
       return;
@@ -2051,28 +2169,58 @@
       }
       return;
     }
-    if (key === "arrowleft" || key === "a") gameState.leftHeld = true;
-    if (key === "arrowright" || key === "d") gameState.rightHeld = true;
-    if (key === "arrowup" || key === "w") gameState.upHeld = true;
-    if (key === "arrowdown" || key === "s") gameState.downHeld = true;
-    if (key === "q") gameState.fineHeld = true;
-    if (key === "e") gameState.boostHeld = true;
-    if (key === " ") gameState.clutchHeld = true;
+    if (
+      key === "arrowleft" || key === "a" ||
+      key === "arrowright" || key === "d" ||
+      key === "arrowup" || key === "w" ||
+      key === "arrowdown" || key === "s" ||
+      key === "q" || key === "e" || key === " "
+    ) {
+      pressedKeys.add(key);
+      syncKeyboardControls();
+    }
   });
 
   canvas.addEventListener("keyup", (event) => {
     const key = event.key.toLowerCase();
     if (key.startsWith("arrow") || key === " ") event.preventDefault();
-    if (key === "arrowleft" || key === "a") gameState.leftHeld = false;
-    if (key === "arrowright" || key === "d") gameState.rightHeld = false;
-    if (key === "arrowup" || key === "w") gameState.upHeld = false;
-    if (key === "arrowdown" || key === "s") gameState.downHeld = false;
-    if (key === "q") gameState.fineHeld = false;
-    if (key === "e") gameState.boostHeld = false;
-    if (key === " ") gameState.clutchHeld = false;
+    pressedKeys.delete(key);
+    syncKeyboardControls();
   });
 
   canvas.addEventListener("blur", clearControls);
+  window.addEventListener("blur", clearControls);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) clearControls();
+  });
+
+  function resizeCanvas() {
+    const bounds = canvas.getBoundingClientRect();
+    if (
+      !Number.isFinite(bounds.width) ||
+      !Number.isFinite(bounds.height) ||
+      bounds.width <= 0 ||
+      bounds.height <= 0
+    ) return;
+    const rawDeviceScale = window.devicePixelRatio;
+    const deviceScale = Number.isFinite(rawDeviceScale)
+      ? Math.max(1, rawDeviceScale)
+      : 1;
+    const backingWidth = Math.round(bounds.width * deviceScale);
+    const backingHeight = Math.round(bounds.height * deviceScale);
+    if (canvas.width !== backingWidth) canvas.width = backingWidth;
+    if (canvas.height !== backingHeight) canvas.height = backingHeight;
+    ctx.setTransform(
+      canvas.width / WIDTH,
+      0,
+      0,
+      canvas.height / HEIGHT,
+      0,
+      0
+    );
+  }
+
+  window.addEventListener("resize", resizeCanvas);
 
   function updatePointerAngle(event) {
     const bounds = canvas.getBoundingClientRect();
@@ -2144,6 +2292,7 @@
   canvas.addEventListener("pointercancel", stopPointerSteering);
   canvas.addEventListener("lostpointercapture", stopPointerSteering);
 
+  resizeCanvas();
   canvas.focus();
   requestAnimationFrame(frame);
 })();
