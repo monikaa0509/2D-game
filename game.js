@@ -20,6 +20,8 @@
   const TARGET_PATH_SIZE = 3.4;
   const PATH_TOLERANCE_PIXELS = 14;
   const TIDE_WARNING_SECONDS = 2;
+  const LEVEL_2_TIDE_DURATION = 4.25;
+  const LEVEL_2_TIDE_WARNING_SECONDS = 1.4;
   const MAX_TIDE_TORQUE = 1.4;
   const TIDE_DAMPING = 1.6;
   const MAX_TIDE_DRIFT = 1.1;
@@ -49,6 +51,8 @@
     tideDuration: TUTORIAL_TIDE_DURATION,
     tideTimeRemaining: TUTORIAL_TIDE_DURATION,
     tideWarning: false,
+    retrogradeWarning: false,
+    retrogradeWarningTime: 0,
     currentDirection: 1,
     currentStrength: 0,
     currentTorque: 0,
@@ -132,12 +136,12 @@
       anchor: { x: -30, y: -20 },
       armLength: 23,
       baseAngle: 0.25,
-      sweepAngle: 2.35,
+      sweepAngle: 2.65,
       phaseOffset: 0,
-      forwardDuration: 3.6,
-      forwardDwell: 1,
-      retrogradeDuration: 3.6,
-      retrogradeDwell: 1.8,
+      forwardDuration: 2.4,
+      forwardDwell: 1.4,
+      retrogradeDuration: 2.4,
+      retrogradeDwell: 2,
       pivotRadius: 3.2,
       gearRadius: 4.8
     },
@@ -145,12 +149,12 @@
       anchor: { x: 30, y: 17 },
       armLength: 21,
       baseAngle: 2.7,
-      sweepAngle: -2.2,
-      phaseOffset: 4.4,
-      forwardDuration: 3.4,
-      forwardDwell: 1,
-      retrogradeDuration: 3.4,
-      retrogradeDwell: 2.2,
+      sweepAngle: -2.65,
+      phaseOffset: 0.8,
+      forwardDuration: 2.2,
+      forwardDwell: 1.4,
+      retrogradeDuration: 2.2,
+      retrogradeDwell: 2,
       pivotRadius: 3.2,
       gearRadius: 4.8
     }
@@ -197,31 +201,38 @@
       let progress;
       let motionDirection;
       let dwellEndpoint = null;
+      let phaseRemaining;
 
       if (cycleTime < planet.forwardDuration) {
         phase = "forward";
         progress = cycleTime / planet.forwardDuration;
+        phaseRemaining = planet.forwardDuration - cycleTime;
         const eased = progress * progress * (3 - 2 * progress);
         angle = planet.baseAngle + planet.sweepAngle * eased;
         motionDirection = Math.sign(planet.sweepAngle);
       } else if (cycleTime < planet.forwardDuration + planet.forwardDwell) {
         phase = "dwell";
         dwellEndpoint = "outer";
-        progress = (cycleTime - planet.forwardDuration) / planet.forwardDwell;
+        const dwellTime = cycleTime - planet.forwardDuration;
+        progress = dwellTime / planet.forwardDwell;
+        phaseRemaining = planet.forwardDwell - dwellTime;
         angle = planet.baseAngle + planet.sweepAngle;
         motionDirection = 0;
       } else if (cycleTime < planet.forwardDuration + planet.forwardDwell + planet.retrogradeDuration) {
         phase = "retrograde";
-        progress = (cycleTime - planet.forwardDuration - planet.forwardDwell) / planet.retrogradeDuration;
+        const retrogradeTime = cycleTime - planet.forwardDuration - planet.forwardDwell;
+        progress = retrogradeTime / planet.retrogradeDuration;
+        phaseRemaining = planet.retrogradeDuration - retrogradeTime;
         const eased = progress * progress * (3 - 2 * progress);
         angle = planet.baseAngle + planet.sweepAngle * (1 - eased);
         motionDirection = -Math.sign(planet.sweepAngle);
       } else {
         phase = "dwell";
         dwellEndpoint = "base";
-        progress = (
-          cycleTime - planet.forwardDuration - planet.forwardDwell - planet.retrogradeDuration
-        ) / planet.retrogradeDwell;
+        const dwellTime = cycleTime - planet.forwardDuration - planet.forwardDwell -
+          planet.retrogradeDuration;
+        progress = dwellTime / planet.retrogradeDwell;
+        phaseRemaining = planet.retrogradeDwell - dwellTime;
         angle = planet.baseAngle;
         motionDirection = 0;
       }
@@ -231,6 +242,7 @@
         angle,
         phase,
         progress,
+        phaseRemaining,
         motionDirection,
         dwellEndpoint,
         telegraph: phase === "dwell" && dwellEndpoint === "outer",
@@ -344,6 +356,8 @@
     gameState.tideDuration = TUTORIAL_TIDE_DURATION;
     gameState.tideTimeRemaining = TUTORIAL_TIDE_DURATION;
     gameState.tideWarning = false;
+    gameState.retrogradeWarning = false;
+    gameState.retrogradeWarningTime = 0;
     gameState.currentDirection = 1;
     gameState.currentStrength = 0;
     gameState.currentTorque = 0;
@@ -492,7 +506,12 @@
     gameState.elapsedTime += dt;
     gameState.levelTime += dt;
 
-    const tideLength = gameState.level === 1 ? TUTORIAL_TIDE_DURATION : 5.25;
+    const tideLength = gameState.level === 1
+      ? TUTORIAL_TIDE_DURATION
+      : LEVEL_2_TIDE_DURATION;
+    const tideWarningSeconds = gameState.level === 1
+      ? TIDE_WARNING_SECONDS
+      : LEVEL_2_TIDE_WARNING_SECONDS;
     const tideCycle = gameState.levelTime / tideLength;
     const cycleNumber = Math.floor(tideCycle);
     const progress = tideCycle - cycleNumber;
@@ -501,9 +520,9 @@
     gameState.tidePhase = cycleNumber % 2 === 0 ? "ebb" : "flood";
     gameState.currentDirection = gameState.tidePhase === "ebb" ? 1 : -1;
     gameState.tideTimeRemaining = Math.max(0, tideLength * (1 - progress));
-    gameState.tideWarning = gameState.tideTimeRemaining <= TIDE_WARNING_SECONDS;
+    gameState.tideWarning = gameState.tideTimeRemaining <= tideWarningSeconds;
     const warningFade = gameState.tideWarning
-      ? clamp(gameState.tideTimeRemaining / TIDE_WARNING_SECONDS, 0, 1)
+      ? clamp(gameState.tideTimeRemaining / tideWarningSeconds, 0, 1)
       : 1;
     gameState.currentStrength = clamp(
       Math.sin(Math.PI * progress) * warningFade,
@@ -566,7 +585,12 @@
     }
 
     if (gameState.level > 1) {
-      const retrogradeArms = getRetrogradeArmStates(gameState.elapsedTime);
+      const retrogradeArms = getRetrogradeArmStates(gameState.levelTime);
+      const warningArms = retrogradeArms.filter((planet) => planet.telegraph);
+      gameState.retrogradeWarning = warningArms.length > 0;
+      gameState.retrogradeWarningTime = warningArms.length > 0
+        ? Math.min(...warningArms.map((planet) => planet.phaseRemaining))
+        : 0;
       updateRetrogradeCollisions(
         previousPlayerAngle,
         previousSecondaryAngle,
@@ -575,6 +599,8 @@
       );
     } else {
       gameState.retrogradeCollision = false;
+      gameState.retrogradeWarning = false;
+      gameState.retrogradeWarningTime = 0;
     }
 
     const error = Math.abs(angleDifference(gameState.playerAngle, gameState.targetAngle));
@@ -647,15 +673,17 @@
     tracePoints.length = 0;
     gameState.tidePhase = "ebb";
     gameState.tideProgress = 0;
-    gameState.tideDuration = 5.25;
-    gameState.tideTimeRemaining = 5.25;
+    gameState.tideDuration = LEVEL_2_TIDE_DURATION;
+    gameState.tideTimeRemaining = LEVEL_2_TIDE_DURATION;
     gameState.tideWarning = false;
+    gameState.retrogradeWarning = false;
+    gameState.retrogradeWarningTime = 0;
     gameState.currentDirection = 1;
     gameState.currentStrength = 0;
     gameState.currentTorque = 0;
     gameState.secondaryAngularVelocity = 0;
     gameState.stability = clamp(gameState.stability + 0.16, 0, 1);
-    gameState.retrogradeAngles = getRetrogradeArmStates(gameState.elapsedTime)
+    gameState.retrogradeAngles = getRetrogradeArmStates(gameState.levelTime)
       .map((planet) => planet.angle);
     gameState.retrogradeContacts.fill(false);
     gameState.retrogradeCooldowns.fill(0);
@@ -971,13 +999,19 @@
         ? gameState.retrogradeFlash > 0 ? "PLANET STRIKE" : "IMPACT"
         : gameState.retrogradeSlip > 0
           ? "SLIP"
-          : gameState.clutchHeld
-        ? "CLUTCH HOLD"
-        : gameState.fineHeld
-          ? "FINE CONTROL"
-          : gameState.boostHeld
-            ? "BOOST"
-            : gameState.pointerSteering ? "DRAG STEER" : "IN MOTION"
+          : gameState.tideWarning && gameState.retrogradeWarning
+            ? "DUAL WARNING"
+            : gameState.retrogradeWarning
+              ? "RETRO WARNING"
+              : gameState.tideWarning
+                ? "TIDE WARNING"
+                : gameState.clutchHeld
+                  ? "CLUTCH HOLD"
+                  : gameState.fineHeld
+                    ? "FINE CONTROL"
+                    : gameState.boostHeld
+                      ? "BOOST"
+                      : gameState.pointerSteering ? "DRAG STEER" : "IN MOTION"
       : gameState.mode === "title" ? "STANDBY" : gameState.mode.toUpperCase();
     roundedRect(376, 21, 112, 29, 14);
     ctx.fillStyle = "rgba(190, 157, 99, 0.1)";
@@ -998,8 +1032,33 @@
     drawText(timer, 927, 36, 12, "#e0d6c2", 500, "right");
   }
 
-  function drawTutorialCallout() {
-    if (gameState.mode !== "playing" || gameState.level !== 1) return;
+  function drawLevelCallout() {
+    if (gameState.mode !== "playing") return;
+    if (gameState.level === 2) {
+      if (!gameState.tideWarning && !gameState.retrogradeWarning) return;
+
+      const tideDestination = gameState.tidePhase === "ebb" ? "FLOOD" : "EBB";
+      const tideCountdown = gameState.tideTimeRemaining.toFixed(1);
+      const retrogradeCountdown = gameState.retrogradeWarningTime.toFixed(1);
+      const dualWarning = gameState.tideWarning && gameState.retrogradeWarning;
+      const message = dualWarning
+        ? `DUAL WARNING · TIDE FLIPS TO ${tideDestination} IN ${tideCountdown}s · PLANETARY ARMS REVERSE IN ${retrogradeCountdown}s`
+        : gameState.retrogradeWarning
+          ? `PLANETARY REVERSAL IN ${retrogradeCountdown}s · OUTER DWELL ENDS; CLEAR THE SWEEP ARC`
+          : `TIDE FLIPS TO ${tideDestination} IN ${tideCountdown}s · COUNTER-STEER OR BRIEFLY CLUTCH`;
+      const accent = dualWarning ? "#ff9278" : gameState.retrogradeWarning ? "#e89b79" : "#d9b477";
+      roundedRect(38, 73, 884, 17, 8);
+      ctx.fillStyle = "rgba(7, 16, 23, 0.94)";
+      ctx.fill();
+      ctx.strokeStyle = `${accent}66`;
+      ctx.stroke();
+      ctx.fillStyle = accent;
+      ctx.fillRect(49, 77, 2, 9);
+      drawText("LEVEL 02 / HAZARD TELEGRAPH", 59, 81.5, 7, accent, 600);
+      drawText(message, 205, 81.5, 8, "#d5c2a5", 500);
+      return;
+    }
+    if (gameState.level !== 1) return;
 
     const messages = [
       "ALIGN · W/S trims the secondary arm. Place the cyan nib on the dashed miniature path.",
@@ -1262,7 +1321,9 @@
   }
 
   function drawRetrogradeSystem(mapPoint, scale, showPhaseLabels) {
-    const time = gameState.mode === "title" ? gameState.visualTime : gameState.elapsedTime;
+    const time = gameState.mode === "title" || gameState.level === 1
+      ? gameState.visualTime
+      : gameState.levelTime;
     const planets = getRetrogradeArmStates(time);
     for (let index = 0; index < planets.length; index += 1) {
       const planet = planets[index];
@@ -1270,9 +1331,11 @@
       const tip = mapPoint(planet.tip.x, planet.tip.y);
       const phaseColor = gameState.collisionFlash > 0
         ? "#ff684f"
-        : planet.phase === "forward"
-          ? "#d8b56e"
-          : planet.phase === "retrograde" ? "#df806a" : "#c1c2ad";
+        : planet.telegraph
+          ? "#ffb169"
+          : planet.phase === "forward"
+            ? "#d8b56e"
+            : planet.phase === "retrograde" ? "#df806a" : "#c1c2ad";
       const radius = planet.armLength * scale;
 
       ctx.beginPath();
@@ -1285,9 +1348,11 @@
         planet.sweepAngle < 0
       );
       ctx.setLineDash([2.5 * scale, 4 * scale]);
-      ctx.strokeStyle = planet.phase === "dwell"
-        ? "rgba(191, 193, 174, 0.2)"
-        : "rgba(218, 151, 105, 0.42)";
+      ctx.strokeStyle = planet.telegraph
+        ? "rgba(255, 177, 105, 0.8)"
+        : planet.phase === "dwell"
+          ? "rgba(191, 193, 174, 0.2)"
+          : "rgba(218, 151, 105, 0.42)";
       ctx.lineWidth = Math.max(0.8, scale);
       ctx.stroke();
       ctx.setLineDash([]);
@@ -1305,9 +1370,11 @@
       );
 
       if (showPhaseLabels) {
-        const label = planet.phase === "forward"
-          ? "FWD"
-          : planet.phase === "retrograde" ? "RETRO" : "DWELL";
+        const label = planet.telegraph
+          ? "REV SOON"
+          : planet.phase === "forward"
+            ? "FWD"
+            : planet.phase === "retrograde" ? "RETRO" : "DWELL";
         drawText(label, tip.x, tip.y - planet.gearRadius - 7, 6, phaseColor, 600, "center");
       }
     }
@@ -1344,7 +1411,7 @@
     if (telegraph) {
       const pulse = 0.42 + 0.48 * (0.5 + 0.5 * Math.sin(gameState.visualTime * 13));
       ctx.beginPath();
-      ctx.arc(0, 0, radius * 1.65, 0, TAU);
+      ctx.arc(0, 0, radius * 1.9, 0, TAU);
       ctx.strokeStyle = `rgba(255, 177, 105, ${pulse})`;
       ctx.lineWidth = Math.max(0.8, scale);
       ctx.shadowColor = "#ffb169";
@@ -1837,7 +1904,7 @@
   function render() {
     drawBackground();
     drawHeader();
-    drawTutorialCallout();
+    drawLevelCallout();
     ctx.save();
     if (gameState.screenShakeTime > 0) {
       const amount = gameState.screenShakeMagnitude *
