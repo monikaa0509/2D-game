@@ -3,6 +3,34 @@
 
   const canvas = document.getElementById("game");
   const ctx = canvas.getContext("2d");
+  const ui = {
+    hudStatus: document.getElementById("hud-status"),
+    tidePill: document.getElementById("tide-pill"),
+    tidePhase: document.getElementById("tide-phase"),
+    tideNext: document.getElementById("tide-next"),
+    tideCountdown: document.getElementById("tide-countdown"),
+    tideStrength: document.getElementById("tide-strength"),
+    tideStrengthFill: document.getElementById("tide-strength-fill"),
+    retrogradePill: document.getElementById("retrograde-pill"),
+    retrogradeStatus: document.getElementById("retrograde-status"),
+    retrogradeHint: document.getElementById("retrograde-hint"),
+    screenOverlay: document.getElementById("screen-overlay"),
+    titleCard: document.getElementById("title-card"),
+    summaryCard: document.getElementById("summary-card"),
+    startLevelOne: document.getElementById("start-level-one"),
+    startLevelTwo: document.getElementById("start-level-two"),
+    resultBadge: document.getElementById("result-badge"),
+    summaryHeading: document.getElementById("summary-heading"),
+    summarySubtitle: document.getElementById("summary-subtitle"),
+    resultReason: document.getElementById("result-reason"),
+    resultCoverage: document.getElementById("result-coverage"),
+    resultTimeLabel: document.getElementById("result-time-label"),
+    resultTime: document.getElementById("result-time"),
+    resultCollisions: document.getElementById("result-collisions"),
+    resultDetails: document.getElementById("result-details"),
+    summaryAction: document.getElementById("summary-action"),
+    summaryHint: document.getElementById("summary-hint")
+  };
 
   // CONFIG
   const WIDTH = 960;
@@ -74,9 +102,6 @@
       integrityRecoveryPerSecond: 0.025
     }
   });
-  const START_BUTTON = { x: 357, y: 359, width: 246, height: 49 };
-  const TITLE_LEVEL_ONE_BUTTON = { x: 276, y: 359, width: 195, height: 49 };
-  const TITLE_LEVEL_TWO_BUTTON = { x: 489, y: 359, width: 195, height: 49 };
   const TAU = Math.PI * 2;
 
   // STATE
@@ -221,8 +246,16 @@
     }
   }
 
+  ui.startLevelOne.addEventListener("click", () => startGame(1));
+  ui.startLevelTwo.addEventListener("click", () => startGame(2));
+  ui.summaryAction.addEventListener("click", activate);
+
   window.addEventListener("keydown", (event) => {
     const key = event.key.toLowerCase();
+    if (
+      (key === "enter" || key === " ") &&
+      event.target instanceof HTMLButtonElement
+    ) return;
     if (key.startsWith("arrow") || key === " ") event.preventDefault();
     if (event.repeat && (key === "enter" || key === " " || key === "n")) return;
     if (key === "2" && gameState.mode === "win" && gameState.level === 1) {
@@ -269,7 +302,10 @@
 
   window.addEventListener("keyup", (event) => {
     const key = event.key.toLowerCase();
-    if (key.startsWith("arrow") || key === " ") event.preventDefault();
+    if (
+      key.startsWith("arrow") ||
+      (key === " " && !(event.target instanceof HTMLButtonElement))
+    ) event.preventDefault();
     pressedKeys.delete(key);
     syncKeyboardControls();
   });
@@ -305,19 +341,6 @@
     ) {
       gameState.activeLane = x < 442 ? "A" : "B";
       event.preventDefault();
-    } else if (
-      gameState.mode === "title" &&
-      pointIsInsideButton(x, y, TITLE_LEVEL_TWO_BUTTON)
-    ) {
-      startGame(2);
-    } else if (
-      (gameState.mode === "title" &&
-        pointIsInsideButton(x, y, TITLE_LEVEL_ONE_BUTTON)) ||
-      (gameState.mode !== "playing" &&
-        gameState.mode !== "title" &&
-        pointIsInsideButton(x, y, START_BUTTON))
-    ) {
-      activate();
     } else if (
       gameState.mode === "playing" &&
       x >= BLUEPRINT_PANEL.x && x <= BLUEPRINT_PANEL.x + BLUEPRINT_PANEL.width &&
@@ -1323,8 +1346,6 @@
     if (gameState.mode === "title") return;
 
     drawHudPanel(253, 13, 105, 44, "rgba(214, 180, 119, 0.55)");
-    drawHudPanel(369, 8, 157, 55, "rgba(118, 208, 202, 0.4)");
-    drawHudPanel(532, 8, 284, 55, "rgba(214, 185, 121, 0.4)");
     drawHudPanel(832, 8, 100, 55, "rgba(214, 180, 119, 0.4)");
     drawText(
       gameState.mode === "title"
@@ -1347,78 +1368,6 @@
       "#99a8a6",
       600,
       "center"
-    );
-
-    const tideColor = gameState.tideWarning
-      ? "#ffae7d"
-      : gameState.tidePhase === "ebb" ? "#76d0ca" : "#e1b66f";
-    const tideDirection = gameState.tidePhase === "ebb" ? "EBB → FLOOD" : "FLOOD → EBB";
-    drawText("TIDE CURRENT", 378, 17, 8, "#829498", 600);
-    drawText(tideDirection, 378, 32, 9, tideColor, 700);
-    drawNumericText(`${gameState.tideTimeRemaining.toFixed(1)}s`, 515, 32, 10, tideColor, 700, "right");
-    roundedRect(378, 43, 137, 4, 2);
-    ctx.fillStyle = "rgba(159, 177, 170, 0.16)";
-    ctx.fill();
-    roundedRect(
-      378,
-      43,
-      137 * clamp(gameState.tideTimeRemaining / gameState.tideDuration, 0, 1),
-      4,
-      2
-    );
-    ctx.fillStyle = tideColor;
-    ctx.fill();
-    drawNumericText(
-      `${gameState.level === 1 ? "DRIFT" : "FORCE"} ${Math.round(gameState.currentStrength * 100)}%`,
-      378,
-      57,
-      7,
-      "#9baba9",
-      600
-    );
-
-    const retrogradeColor = gameState.collisionFlash > 0
-      ? "#ff7969"
-      : gameState.retrogradeWarning
-        ? "#ffb16f"
-        : gameState.level === 1 ? "#82c8b6" : "#d6b979";
-    const retrogradeStatus = gameState.level === 1
-      ? "SAFE ROOM · ARMS OFF"
-      : gameState.retrogradeFlash > 0
-        ? "PLANET STRIKE · SLIP"
-        : gameState.collisionFlash > 0
-          ? "IMPACT · RECOVER"
-          : gameState.retrogradeCollision
-            ? "GEAR CONTACT"
-            : gameState.retrogradeWarning
-              ? `REVERSAL IN ${gameState.retrogradeWarningTime.toFixed(1)}s`
-              : "PLANETARY ARMS ACTIVE";
-    ctx.beginPath();
-    ctx.arc(542, 35, 4, 0, TAU);
-    ctx.fillStyle = retrogradeColor;
-    ctx.fill();
-    ctx.beginPath();
-    ctx.arc(542, 35, 6.5, 0, TAU);
-    ctx.strokeStyle = `${retrogradeColor}66`;
-    ctx.lineWidth = 1;
-    ctx.stroke();
-    drawText("RETROGRADE", 555, 19, 8, "#829498", 600);
-    if (gameState.retrogradeWarning) {
-      drawNumericText(retrogradeStatus, 555, 36, 9, retrogradeColor, 700);
-    } else {
-      drawText(retrogradeStatus, 555, 36, 9, retrogradeColor, 700);
-    }
-    drawText(
-      gameState.level === 1
-        ? "NO PLANETARY COLLISION HAZARDS"
-        : gameState.retrogradeWarning
-          ? "CLEAR THE SWEEP ARC"
-          : "FORWARD · DWELL · RETROGRADE",
-      555,
-      52,
-      7,
-      "#99a8a6",
-      500
     );
 
     drawText("RUN TIME", 918, 18, 7, "#829498", 600, "right");
@@ -2223,199 +2172,104 @@
     ctx.restore();
   }
 
-  function drawOverlayButton(button, label, fontSize = 11, primary = false) {
-    roundedRect(button.x, button.y, button.width, button.height, 5);
-    ctx.fillStyle = primary
-      ? "rgba(193, 160, 99, 0.3)"
-      : "rgba(193, 160, 99, 0.15)";
-    ctx.fill();
-    ctx.strokeStyle = primary
-      ? "rgba(235, 204, 143, 0.95)"
-      : "rgba(213, 181, 123, 0.65)";
-    ctx.stroke();
-    drawText(
-      label,
-      button.x + button.width / 2,
-      button.y + button.height / 2,
-      fontSize,
-      primary ? "#f2dfb5" : "#e0c78f",
-      primary ? 700 : 600,
-      "center"
-    );
+  function setUiText(element, text) {
+    if (element.textContent !== text) element.textContent = text;
   }
 
-  function pointIsInsideButton(x, y, button) {
-    return x >= button.x && x <= button.x + button.width &&
-      y >= button.y && y <= button.y + button.height;
-  }
-
-  function drawOverlay() {
-    if (gameState.mode === "playing") return;
-
+  function syncDomUi() {
     const isTitle = gameState.mode === "title";
-    ctx.fillStyle = isTitle
-      ? "rgba(4, 10, 16, 0.42)"
-      : "rgba(4, 10, 16, 0.67)";
-    ctx.fillRect(0, 70, WIDTH, HEIGHT - 70);
+    const isTerminal = gameState.mode === "win" || gameState.mode === "lose";
+    ui.hudStatus.hidden = isTitle;
+    ui.screenOverlay.hidden = !isTitle && !isTerminal;
+    ui.screenOverlay.dataset.screen = isTitle ? "title" : "summary";
+    ui.titleCard.hidden = !isTitle;
+    ui.summaryCard.hidden = !isTerminal;
 
-    const panelX = 256;
-    const panelY = 137;
-    const panelWidth = 448;
-    const panelHeight = 344;
-    roundedRect(panelX, panelY, panelWidth, panelHeight, 9);
-    ctx.fillStyle = isTitle
-      ? "rgba(9, 19, 28, 0.94)"
-      : "rgba(11, 22, 31, 0.97)";
-    ctx.fill();
-    ctx.strokeStyle = "rgba(194, 163, 108, 0.48)";
-    ctx.lineWidth = 1;
-    ctx.stroke();
+    if (!isTitle) {
+      const nextTide = gameState.tidePhase === "ebb" ? "FLOOD" : "EBB";
+      ui.tidePill.dataset.phase = gameState.tidePhase;
+      ui.tidePill.classList.toggle("is-warning", gameState.tideWarning);
+      setUiText(ui.tidePhase, gameState.tidePhase.toUpperCase());
+      setUiText(ui.tideNext, `→ ${nextTide}`);
+      setUiText(ui.tideCountdown, `${gameState.tideTimeRemaining.toFixed(1)}s`);
+      setUiText(
+        ui.tideStrength,
+        `${gameState.level === 1 ? "DRIFT" : "FORCE"} ${Math.round(gameState.currentStrength * 100)}%`
+      );
+      ui.tideStrengthFill.style.transform =
+        `scaleX(${clamp(gameState.tideTimeRemaining / gameState.tideDuration, 0, 1)})`;
+
+      const retrogradeHit = gameState.retrogradeFlash > 0 || gameState.collisionFlash > 0;
+      const retrogradeStatus = gameState.level === 1
+        ? "SAFE ROOM · ARMS OFF"
+        : gameState.retrogradeFlash > 0
+          ? "PLANET STRIKE · SLIP"
+          : gameState.collisionFlash > 0
+            ? "IMPACT · RECOVER"
+            : gameState.retrogradeCollision
+              ? "GEAR CONTACT"
+              : gameState.retrogradeWarning
+                ? `REVERSAL IN ${gameState.retrogradeWarningTime.toFixed(1)}s`
+                : "PLANETARY ARMS ACTIVE";
+      const retrogradeHint = gameState.level === 1
+        ? "NO PLANETARY COLLISION HAZARDS"
+        : gameState.retrogradeWarning
+          ? "CLEAR THE SWEEP ARC"
+          : "FORWARD · DWELL · RETROGRADE";
+      ui.retrogradePill.classList.toggle("is-hit", retrogradeHit);
+      ui.retrogradePill.classList.toggle(
+        "is-alert",
+        !retrogradeHit && gameState.retrogradeWarning
+      );
+      setUiText(ui.retrogradeStatus, retrogradeStatus);
+      setUiText(ui.retrogradeHint, retrogradeHint);
+    }
+
+    if (!isTerminal) return;
 
     const isWin = gameState.mode === "win";
-    const isLevelOneWin = isWin && gameState.finalStats.level === 1;
-    if (!isTitle) {
-      const badgeWidth = 118;
-      const badgeX = (WIDTH - badgeWidth) / 2;
-      const badgeColor = isWin ? "#9ce0cf" : "#f0a08a";
-      roundedRect(badgeX, 150, badgeWidth, 18, 8);
-      ctx.fillStyle = isWin
-        ? "rgba(59, 137, 119, 0.2)"
-        : "rgba(154, 63, 54, 0.2)";
-      ctx.fill();
-      ctx.strokeStyle = isWin
-        ? "rgba(117, 209, 183, 0.8)"
-        : "rgba(234, 126, 103, 0.82)";
-      ctx.lineWidth = 1;
-      ctx.stroke();
-      drawText(
-        `${isWin ? "WIN" : "LOSS"}  ·  LEVEL 0${gameState.finalStats.level}`,
-        WIDTH / 2,
-        159,
-        7,
-        badgeColor,
-        700,
-        "center"
-      );
-    }
-    const heading = isTitle
-      ? "ORRERY PANTOGRAPH"
-      : isLevelOneWin ? "LEVEL 1 COMPLETE" : isWin ? "TRACE COMPLETE" : "RUN ENDED";
-    drawText(heading, WIDTH / 2, 190, isTitle ? 25 : 26, "#e3d5b6", 600, "center");
-    drawText(
-      isTitle
-        ? "TIDAL ALIGNMENT · SCALE-DRIVEN TRACING"
-        : `PANTOGRAPH  /  LEVEL 0${gameState.finalStats.level}`,
-      WIDTH / 2,
-      216,
-      isTitle ? 8 : 12,
-      "#c4a76f",
-      600,
-      "center"
+    const stats = gameState.finalStats;
+    const isLevelOneWin = isWin && stats.level === 1;
+    const reasonLabels = {
+      coverage: "COVERAGE TARGET NOT REACHED",
+      integrity: "PANTOGRAPH INTEGRITY DEPLETED",
+      stability: "TRACE STABILITY DEPLETED",
+      error: "OFF-TRACK ERROR LIMIT REACHED",
+      hazards: "CRITICAL COLLISION LIMIT EXCEEDED",
+      time: "TUTORIAL TIME LIMIT EXPIRED",
+      accuracy: "TRACE ERROR TOO HIGH AT TIME LIMIT"
+    };
+    const reasonLabel = isWin
+      ? stats.level === 1 ? "TUTORIAL TARGET COMPLETE" : "BOTH LANES COMPLETE"
+      : gameState.endReason === "coverage" && stats.level > 1
+        ? "DUAL-LANE COVERAGE NOT REACHED"
+        : reasonLabels[gameState.endReason] || "RUN COMPLETE";
+    const details = stats.level > 1
+      ? `LANE A ${Math.round(stats.laneCoverage.A)}% · LANE B ${Math.round(stats.laneCoverage.B)}% · INTEGRITY ${Math.round(clamp(stats.integrity, 0, 1) * 100)}% · ERROR ${Math.round(stats.offTrackError)} PX`
+      : `INTEGRITY ${Math.round(clamp(stats.integrity, 0, 1) * 100)}% · TRACE ERROR ${Math.round(stats.offTrackError)} PX`;
+
+    ui.summaryCard.dataset.result = isWin ? "win" : "lose";
+    setUiText(ui.resultBadge, `${isWin ? "WIN" : "LOSE"} · LEVEL 0${stats.level}`);
+    setUiText(
+      ui.summaryHeading,
+      isLevelOneWin ? "LEVEL 1 COMPLETE" : isWin ? "TRACE COMPLETE" : "RUN ENDED"
     );
-
-    if (isTitle) {
-      drawText("OBJECTIVE", WIDTH / 2, 244, 8, "#82c8c5", 700, "center");
-      drawText(
-        "Trace the miniature blueprint as the wall draws a magnified copy.",
-        WIDTH / 2,
-        262,
-        10,
-        "#d5d1c3",
-        500,
-        "center"
-      );
-      drawText(
-        "Keep the nib on-path; Level 2 adds dual lanes, tides, and reversing gears.",
-        WIDTH / 2,
-        280,
-        9,
-        "#aab6b8",
-        400,
-        "center"
-      );
-      ctx.strokeStyle = "rgba(194, 163, 108, 0.22)";
-      ctx.beginPath();
-      ctx.moveTo(302, 296);
-      ctx.lineTo(658, 296);
-      ctx.stroke();
-      drawText("CONTROLS", WIDTH / 2, 310, 8, "#c4a76f", 700, "center");
-      drawText(
-        "A/D or ←/→ steer  ·  W/S or ↑/↓ trim",
-        WIDTH / 2,
-        325,
-        9,
-        "#c5ceca",
-        500,
-        "center"
-      );
-      drawText(
-        "Q fine  ·  E boost  ·  Space clutch  ·  drag blueprint to steer",
-        WIDTH / 2,
-        340,
-        8,
-        "#9eacad",
-        500,
-        "center"
-      );
-    } else {
-      const reasonLabels = {
-        coverage: "COVERAGE TARGET NOT REACHED",
-        integrity: "PANTOGRAPH INTEGRITY DEPLETED",
-        stability: "TRACE STABILITY DEPLETED",
-        error: "OFF-TRACK ERROR LIMIT REACHED",
-        hazards: "CRITICAL COLLISION LIMIT EXCEEDED",
-        time: "TUTORIAL TIME LIMIT EXPIRED",
-        accuracy: "TRACE ERROR TOO HIGH AT TIME LIMIT"
-      };
-      const stats = gameState.finalStats;
-      const reasonLabel = isWin
-        ? stats.level === 1 ? "TUTORIAL TARGET COMPLETE" : "BOTH LANES COMPLETE"
-        : gameState.endReason === "coverage" && stats.level > 1
-          ? "DUAL-LANE COVERAGE NOT REACHED"
-          : reasonLabels[gameState.endReason] || "RUN COMPLETE";
-      drawText(reasonLabel, WIDTH / 2, 270, 11, isWin ? "#9de0cf" : "#e69a83", 600, "center");
-      ctx.strokeStyle = "rgba(194, 163, 108, 0.2)";
-      ctx.beginPath();
-      ctx.moveTo(302, 291);
-      ctx.lineTo(658, 291);
-      ctx.stroke();
-
-      const columns = [
-        { x: 350, label: "COVERAGE", value: `${Math.round(stats.coverage)}%` },
-        { x: 480, label: `TIME / ${formatTime(CONFIG.runTimeLimit)}`, value: formatTime(stats.elapsedTime) },
-        { x: 610, label: "COLLISIONS", value: `${stats.collisions} / ${CONFIG.hazards.maxCollisions}` }
-      ];
-      for (const column of columns) {
-        drawText(column.label, column.x, 314, 8, "#849399", 600, "center");
-        drawText(column.value, column.x, 337, 16, "#e4d8bf", 500, "center");
-      }
-      const detail = stats.level > 1
-        ? `LANE A ${Math.round(stats.laneCoverage.A)}%  ·  LANE B ${Math.round(stats.laneCoverage.B)}%  ·  INTEGRITY ${Math.round(clamp(stats.integrity, 0, 1) * 100)}%  ·  ERROR ${Math.round(stats.offTrackError)} PX`
-        : `INTEGRITY ${Math.round(clamp(stats.integrity, 0, 1) * 100)}%  ·  TRACE ERROR ${Math.round(stats.offTrackError)} PX`;
-      drawText(detail, WIDTH / 2, 350, 8, "#aab6b8", 500, "center");
-    }
-
-    if (isTitle) {
-      drawOverlayButton(TITLE_LEVEL_ONE_BUTTON, "START LEVEL 1", 10, true);
-      drawOverlayButton(TITLE_LEVEL_TWO_BUTTON, "LEVEL 2 · CHALLENGE", 9);
-    } else {
-      const buttonLabel = isLevelOneWin
-        ? "NEXT LEVEL: LEVEL 2"
-        : `RESTART LEVEL ${gameState.level}`;
-      drawOverlayButton(START_BUTTON, buttonLabel);
-    }
-    drawText(
-      isTitle
-        ? "CLICK START  ·  ENTER / 1 STARTS LEVEL 1  ·  2 DIRECT-STARTS LEVEL 2"
-        : isLevelOneWin
-          ? "PRESS N OR 2 TO CONTINUE  ·  R RESTARTS LEVEL 1  ·  1 RETESTS LEVEL 1"
-          : `PRESS R TO RESTART LEVEL ${gameState.level}  ·  PRESS 1/2 TO SWITCH LEVELS`,
-      WIDTH / 2,
-      433,
-      8,
-      "#74858c",
-      500,
-      "center"
+    setUiText(ui.summarySubtitle, `PANTOGRAPH / LEVEL 0${stats.level}`);
+    setUiText(ui.resultReason, reasonLabel);
+    setUiText(ui.resultCoverage, `${Math.round(stats.coverage)}%`);
+    setUiText(ui.resultTimeLabel, `TIME / ${formatTime(CONFIG.runTimeLimit)}`);
+    setUiText(ui.resultTime, formatTime(stats.elapsedTime));
+    setUiText(ui.resultCollisions, `${stats.collisions} / ${CONFIG.hazards.maxCollisions}`);
+    setUiText(ui.resultDetails, details);
+    setUiText(
+      ui.summaryAction,
+      isLevelOneWin ? "NEXT LEVEL: LEVEL 2" : `RESTART LEVEL ${stats.level}`
+    );
+    setUiText(
+      ui.summaryHint,
+      isLevelOneWin
+        ? "PRESS ENTER / SPACE / N / 2 TO CONTINUE · R RETESTS LEVEL 1"
+        : `PRESS ENTER / SPACE OR R TO RESTART LEVEL ${stats.level}`
     );
   }
 
@@ -2439,7 +2293,7 @@
     ctx.restore();
     drawSideReadouts();
     drawFooter();
-    drawOverlay();
+    syncDomUi();
   }
 
   // LOOP

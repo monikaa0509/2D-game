@@ -40,20 +40,447 @@
         radial-gradient(ellipse at 50% 43%, var(--hud-panel) 0%, var(--bg-dark) 72%);
     }
 
-    canvas {
-      display: block;
+    .game-shell {
+      position: relative;
       width: min(100vw, 160vh);
       aspect-ratio: 8 / 5;
-      height: auto;
       max-height: 100vh;
+      overflow: hidden;
+      isolation: isolate;
+      container-type: size;
+    }
+
+    #game {
+      display: block;
+      width: 100%;
+      height: 100%;
       outline: none;
       touch-action: none;
     }
 
-    canvas:focus-visible {
+    #game:focus-visible {
       outline: 2px solid var(--brass-light);
       outline-offset: -4px;
       box-shadow: inset 0 0 0 1px var(--brass);
+    }
+
+    .hud-status {
+      position: absolute;
+      z-index: 2;
+      inset: 0;
+      pointer-events: none;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .hud-pill {
+      position: absolute;
+      top: 1.333%;
+      height: 9.167%;
+      display: grid;
+      align-content: center;
+      gap: 0.45cqw;
+      padding: 0.55cqw 0.9cqw;
+      color: var(--text-main);
+      background: rgba(5, 12, 19, 0.88);
+      border: 1px solid rgba(196, 163, 105, 0.4);
+      border-radius: clamp(3px, 0.52cqw, 5px);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.035);
+      overflow: hidden;
+    }
+
+    .tide-pill {
+      left: 38.4375%;
+      width: 16.3542%;
+      --pill-accent: #76d0ca;
+      border-color: rgba(118, 208, 202, 0.4);
+    }
+
+    .tide-pill[data-phase="flood"] {
+      --pill-accent: #e1b66f;
+      border-color: rgba(225, 182, 111, 0.45);
+    }
+
+    .tide-pill.is-warning {
+      --pill-accent: #ffae7d;
+      border-color: rgba(255, 174, 125, 0.8);
+    }
+
+    .retrograde-pill {
+      left: 55.4167%;
+      width: 29.5833%;
+      grid-template-columns: 1fr;
+      --pill-accent: #d6b979;
+    }
+
+    .retrograde-pill.is-alert {
+      --pill-accent: #ffb16f;
+      border-color: rgba(255, 177, 111, 0.8);
+    }
+
+    .retrograde-pill.is-hit {
+      --pill-accent: #ff7969;
+      border-color: rgba(255, 121, 105, 0.84);
+    }
+
+    .hud-heading,
+    .tide-direction {
+      min-width: 0;
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 0.45cqw;
+      white-space: nowrap;
+    }
+
+    .hud-label {
+      color: #9aa9ad;
+      font-size: clamp(5px, 0.83cqw, 8px);
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      line-height: 1;
+    }
+
+    .hud-countdown {
+      color: var(--pill-accent);
+      font: 700 clamp(5px, 1.04cqw, 10px)/1 "Consolas", "Courier New", monospace;
+    }
+
+    .tide-direction {
+      justify-content: flex-start;
+      color: var(--pill-accent);
+      font-size: clamp(5px, 0.94cqw, 9px);
+      line-height: 1;
+    }
+
+    .tide-direction strong {
+      font-weight: 800;
+      letter-spacing: 0.04em;
+    }
+
+    .tide-next {
+      color: #b8c4c2;
+      font-weight: 500;
+    }
+
+    .hud-track {
+      height: clamp(2px, 0.42cqw, 4px);
+      overflow: hidden;
+      background: rgba(159, 177, 170, 0.16);
+      border: 1px solid rgba(159, 177, 170, 0.24);
+      border-radius: 99px;
+    }
+
+    .hud-track > span {
+      display: block;
+      width: 100%;
+      height: 100%;
+      background: var(--pill-accent);
+      border-radius: inherit;
+      transform: scaleX(0);
+      transform-origin: left center;
+      transition: transform 100ms linear, background-color 160ms ease;
+    }
+
+    .hud-footnote {
+      color: #9aa9a7;
+      font: 600 clamp(5px, 0.73cqw, 7px)/1 "Consolas", "Courier New", monospace;
+      white-space: nowrap;
+    }
+
+    .retrograde-heading {
+      display: flex;
+      align-items: center;
+      gap: 0.65cqw;
+    }
+
+    .hud-dot {
+      flex: 0 0 auto;
+      width: clamp(4px, 0.83cqw, 8px);
+      aspect-ratio: 1;
+      border-radius: 50%;
+      background: var(--pill-accent);
+      box-shadow: 0 0 0 2px rgba(214, 185, 121, 0.12), 0 0 8px var(--pill-accent);
+    }
+
+    .retrograde-status {
+      color: var(--pill-accent);
+      font-size: clamp(5px, 0.94cqw, 9px);
+      font-weight: 750;
+      line-height: 1;
+      white-space: nowrap;
+    }
+
+    .retrograde-hint {
+      color: #aab7b5;
+      font-size: clamp(5px, 0.73cqw, 7px);
+      line-height: 1;
+      white-space: nowrap;
+    }
+
+    .retrograde-pill.is-alert .hud-dot {
+      animation: badge-pulse 0.8s ease-in-out infinite alternate;
+    }
+
+    .screen-overlay {
+      position: absolute;
+      z-index: 4;
+      inset: 0;
+      pointer-events: auto;
+    }
+
+    .screen-overlay::before {
+      position: absolute;
+      inset: 11.6667% 0 0;
+      content: "";
+      background: rgba(4, 10, 16, 0.68);
+    }
+
+    .screen-overlay[data-screen="title"]::before {
+      background: rgba(4, 10, 16, 0.42);
+    }
+
+    .screen-card {
+      position: absolute;
+      top: 51.5%;
+      left: 50%;
+      width: min(82%, 448px);
+      max-height: 88%;
+      aspect-ratio: 448 / 344;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: clamp(2px, 0.55cqw, 5px);
+      padding: 5.2cqw 3cqw 2.6cqw;
+      overflow: hidden;
+      color: var(--text-main);
+      text-align: center;
+      background: rgba(11, 22, 31, 0.97);
+      border: 1px solid rgba(194, 163, 108, 0.58);
+      border-radius: clamp(5px, 0.94cqw, 9px);
+      box-shadow: 0 10px 38px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.035);
+      transform: translate(-50%, -50%);
+      animation: card-enter 180ms ease-out both;
+    }
+
+    @supports (width: 1cqw) {
+      .screen-card {
+        width: min(82cqw, 114.5cqh, 448px);
+      }
+    }
+
+    .summary-card {
+      gap: clamp(2px, 0.5cqw, 5px);
+      padding-top: 2.1cqw;
+    }
+
+    .screen-heading {
+      margin: 0;
+      color: #e8ddc5;
+      font-size: clamp(12px, 2.6cqw, 25px);
+      font-weight: 650;
+      letter-spacing: 0.045em;
+      line-height: 1.08;
+    }
+
+    .screen-subtitle,
+    .screen-copy,
+    .screen-hint,
+    .result-reason,
+    .result-details {
+      margin: 0;
+      font-size: clamp(6px, 0.94cqw, 9px);
+      line-height: 1.35;
+    }
+
+    .screen-subtitle {
+      color: var(--brass-light);
+      font-weight: 650;
+      letter-spacing: 0.08em;
+    }
+
+    .objective-label,
+    .controls-label {
+      display: block;
+      margin-bottom: 0.45cqw;
+      color: #82c8c5;
+      font-size: clamp(5px, 0.83cqw, 8px);
+      font-weight: 750;
+      letter-spacing: 0.1em;
+    }
+
+    .screen-copy {
+      max-width: 100%;
+      color: #c7d0cc;
+    }
+
+    .screen-copy p,
+    .control-copy p {
+      margin: 0.3cqw 0 0;
+    }
+
+    .control-copy {
+      color: #aebbb9;
+      font-size: clamp(5px, 0.83cqw, 8px);
+      line-height: 1.35;
+    }
+
+    .screen-actions {
+      width: 100%;
+      display: flex;
+      justify-content: center;
+      gap: 4%;
+      margin-top: auto;
+    }
+
+    .screen-button {
+      min-width: 0;
+      height: clamp(24px, 8.2cqh, 49px);
+      padding: 0 0.8em;
+      color: #e0c78f;
+      font: 700 clamp(6px, 1.04cqw, 10px)/1.1 "Segoe UI", sans-serif;
+      text-align: center;
+      background: rgba(193, 160, 99, 0.14);
+      border: 1px solid rgba(213, 181, 123, 0.68);
+      border-radius: clamp(3px, 0.52cqw, 5px);
+      cursor: pointer;
+      opacity: 0.94;
+      transition: transform 140ms ease, opacity 140ms ease, background-color 140ms ease, border-color 140ms ease;
+    }
+
+    .title-actions .screen-button {
+      width: 43.5%;
+    }
+
+    .summary-actions .screen-button {
+      width: 55%;
+    }
+
+    .screen-button.primary {
+      color: #f2dfb5;
+      background: rgba(193, 160, 99, 0.3);
+      border-color: rgba(235, 204, 143, 0.95);
+    }
+
+    .screen-button:hover {
+      background-color: rgba(213, 181, 123, 0.28);
+      border-color: var(--brass-light);
+      opacity: 1;
+      transform: translateY(-1px);
+    }
+
+    .screen-button:active {
+      transform: translateY(0) scale(0.985);
+    }
+
+    .screen-button:focus-visible {
+      outline: 2px solid var(--brass-light);
+      outline-offset: 2px;
+    }
+
+    .screen-hint {
+      margin-top: 0.8cqw;
+      color: #849399;
+      font-size: clamp(5px, 0.73cqw, 7px);
+    }
+
+    .result-badge {
+      min-width: 118px;
+      padding: 0.45em 1.1em;
+      color: #9ce0cf;
+      font-size: clamp(5px, 0.73cqw, 7px);
+      font-weight: 800;
+      letter-spacing: 0.1em;
+      background: rgba(59, 137, 119, 0.2);
+      border: 1px solid rgba(117, 209, 183, 0.8);
+      border-radius: 999px;
+    }
+
+    .summary-card[data-result="lose"] .result-badge {
+      color: #f0a08a;
+      background: rgba(154, 63, 54, 0.2);
+      border-color: rgba(234, 126, 103, 0.82);
+    }
+
+    .summary-card[data-result="lose"] .screen-heading,
+    .summary-card[data-result="lose"] .result-reason {
+      color: #e69a83;
+    }
+
+    .result-reason {
+      color: #9de0cf;
+      font-weight: 700;
+    }
+
+    .result-divider {
+      width: 80%;
+      height: 1px;
+      flex: 0 0 auto;
+      background: rgba(194, 163, 108, 0.28);
+    }
+
+    .result-stats {
+      width: 100%;
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 1%;
+    }
+
+    .result-stat {
+      min-width: 0;
+      display: grid;
+      gap: 0.25cqw;
+    }
+
+    .result-stat-label {
+      color: #89989d;
+      font-size: clamp(5px, 0.73cqw, 7px);
+      font-weight: 700;
+      letter-spacing: 0.07em;
+    }
+
+    .result-stat-value {
+      color: #e4d8bf;
+      font: 600 clamp(9px, 1.67cqw, 16px)/1.1 "Consolas", "Courier New", monospace;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .result-details {
+      max-width: 100%;
+      color: #aab6b8;
+      font: 500 clamp(5px, 0.83cqw, 8px)/1.3 "Consolas", "Courier New", monospace;
+      font-variant-numeric: tabular-nums;
+      overflow-wrap: anywhere;
+    }
+
+    [hidden] {
+      display: none !important;
+    }
+
+    @keyframes card-enter {
+      from {
+        opacity: 0;
+        transform: translate(-50%, calc(-50% + 5px));
+      }
+      to {
+        opacity: 1;
+        transform: translate(-50%, -50%);
+      }
+    }
+
+    @keyframes badge-pulse {
+      from { opacity: 0.65; }
+      to { opacity: 1; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *,
+      *::before,
+      *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        scroll-behavior: auto !important;
+        transition-duration: 0.01ms !important;
+      }
     }
 
     @supports (height: 100dvh) {
@@ -62,7 +489,7 @@
         height: 100dvh;
       }
 
-      canvas {
+      .game-shell {
         width: min(100vw, 160dvh);
         max-height: 100dvh;
       }
@@ -70,13 +497,87 @@
   </style>
 </head>
 <body>
-  <canvas
-    id="game"
-    width="960"
-    height="600"
-    tabindex="0"
-    aria-label="Orrery Pantograph training simulator. Choose Level 1 tutorial or Level 2 test from the title screen with the buttons or keys 1 and 2. Level 1 provides up to 45 seconds in a tutorial room with no planetary hazards and a gentle tide. Learn how miniature arm movement is magnified on the wall and handle the first tide shift, then clear the lesson by tracing 65 percent within 20 pixels of the target. The Level 1 win screen offers a Next Level: Level 2 action. In Level 2, trace both split lanes; press Tab or click a lane meter to switch the active target. Tide reversals happen every 4 seconds, and planetary arms sweep across the instrument and reverse; watch the on-screen warning callouts and clear their sweep arcs. Trace at least 90 percent overall, with at least 80 percent in each lane, within 90 seconds to win. Use A and D or the left and right arrows to steer the primary arm; W and S or the up and down arrows to trim the secondary arm. Q enables fine control, E boosts steering, Space engages the clutch, and dragging in the blueprint steers with the pointer. Press 1 or 2 to switch levels or R to reset the current level and its run stats at any time."
-  >Your browser needs canvas support to play Orrery Pantograph.</canvas>
+  <main class="game-shell" id="game-shell">
+    <canvas
+      id="game"
+      width="960"
+      height="600"
+      tabindex="0"
+      aria-label="Orrery Pantograph training simulator. Choose Level 1 tutorial or Level 2 test from the title screen with the buttons or keys 1 and 2. Level 1 provides up to 45 seconds in a tutorial room with no planetary hazards and a gentle tide. Learn how miniature arm movement is magnified on the wall and handle the first tide shift, then clear the lesson by tracing 65 percent within 20 pixels of the target. The Level 1 win screen offers a Next Level: Level 2 action. In Level 2, trace both split lanes; press Tab or click a lane meter to switch the active target. Tide reversals happen every 4 seconds, and planetary arms sweep across the instrument and reverse; watch the on-screen warning callouts and clear their sweep arcs. Trace at least 90 percent overall, with at least 80 percent in each lane, within 90 seconds to win. Use A and D or the left and right arrows to steer the primary arm; W and S or the up and down arrows to trim the secondary arm. Q enables fine control, E boosts steering, Space engages the clutch, and dragging in the blueprint steers with the pointer. Press 1 or 2 to switch levels or R to reset the current level and its run stats at any time."
+    >Your browser needs canvas support to play Orrery Pantograph.</canvas>
+
+    <div class="hud-status" id="hud-status" aria-label="Live tide and retrograde status" hidden>
+      <section class="hud-pill tide-pill" id="tide-pill" data-phase="ebb" aria-label="Tide current">
+        <div class="hud-heading">
+          <span class="hud-label">TIDE CURRENT</span>
+          <time class="hud-countdown" id="tide-countdown">16.0s</time>
+        </div>
+        <div class="tide-direction">
+          <strong id="tide-phase">EBB</strong>
+          <span class="tide-next" id="tide-next">→ FLOOD</span>
+        </div>
+        <div class="hud-track"><span id="tide-strength-fill"></span></div>
+        <span class="hud-footnote" id="tide-strength">DRIFT 0%</span>
+      </section>
+      <section class="hud-pill retrograde-pill" id="retrograde-pill" aria-label="Retrograde hazard status">
+        <div class="retrograde-heading">
+          <span class="hud-dot" aria-hidden="true"></span>
+          <span class="hud-label">RETROGRADE</span>
+        </div>
+        <strong class="retrograde-status" id="retrograde-status">SAFE ROOM · ARMS OFF</strong>
+        <span class="retrograde-hint" id="retrograde-hint">NO PLANETARY COLLISION HAZARDS</span>
+      </section>
+    </div>
+
+    <div class="screen-overlay" id="screen-overlay" data-screen="title" hidden>
+      <section class="screen-card title-card" id="title-card" role="dialog" aria-modal="true" aria-labelledby="title-heading" hidden>
+        <h1 class="screen-heading" id="title-heading">ORRERY PANTOGRAPH</h1>
+        <p class="screen-subtitle">TIDAL ALIGNMENT · SCALE-DRIVEN TRACING</p>
+        <div class="screen-copy">
+          <span class="objective-label">OBJECTIVE</span>
+          <p>Trace the miniature blueprint as the wall draws a magnified copy.</p>
+          <p>Keep the nib on-path; Level 2 adds dual lanes, tides, and reversing gears.</p>
+        </div>
+        <div class="control-copy">
+          <span class="controls-label">CONTROLS</span>
+          <p>A/D or ←/→ steer · W/S or ↑/↓ trim</p>
+          <p>Q fine · E boost · Space clutch · drag blueprint to steer</p>
+        </div>
+        <div class="screen-actions title-actions">
+          <button class="screen-button primary" id="start-level-one" type="button">START LEVEL 1</button>
+          <button class="screen-button" id="start-level-two" type="button">LEVEL 2 · CHALLENGE</button>
+        </div>
+        <p class="screen-hint">ENTER / SPACE STARTS · 1 / 2 SELECT LEVEL</p>
+      </section>
+
+      <section class="screen-card summary-card" id="summary-card" data-result="win" role="dialog" aria-modal="true" aria-labelledby="summary-heading" aria-live="polite" hidden>
+        <span class="result-badge" id="result-badge">WIN · LEVEL 01</span>
+        <h1 class="screen-heading" id="summary-heading">LEVEL 1 COMPLETE</h1>
+        <p class="screen-subtitle" id="summary-subtitle">PANTOGRAPH / LEVEL 01</p>
+        <p class="result-reason" id="result-reason">TUTORIAL TARGET COMPLETE</p>
+        <div class="result-divider" aria-hidden="true"></div>
+        <div class="result-stats">
+          <div class="result-stat">
+            <span class="result-stat-label">COVERAGE</span>
+            <output class="result-stat-value" id="result-coverage">0%</output>
+          </div>
+          <div class="result-stat">
+            <span class="result-stat-label" id="result-time-label">TIME / 01:30</span>
+            <output class="result-stat-value" id="result-time">00:00</output>
+          </div>
+          <div class="result-stat">
+            <span class="result-stat-label">COLLISIONS</span>
+            <output class="result-stat-value" id="result-collisions">0 / 4</output>
+          </div>
+        </div>
+        <p class="result-details" id="result-details"></p>
+        <div class="screen-actions summary-actions">
+          <button class="screen-button primary" id="summary-action" type="button">RESTART LEVEL 1</button>
+        </div>
+        <p class="screen-hint" id="summary-hint">PRESS R TO RESTART</p>
+      </section>
+    </div>
+  </main>
   <script src="game.js"></script>
 </body>
 </html>
