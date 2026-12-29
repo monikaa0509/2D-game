@@ -1867,8 +1867,15 @@
     ctx.strokeStyle = "rgba(190, 157, 99, 0.22)";
     ctx.lineWidth = 1;
     ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(350, 516);
+    ctx.lineTo(350, 544);
+    ctx.moveTo(608, 516);
+    ctx.lineTo(608, 544);
+    ctx.strokeStyle = "rgba(190, 157, 99, 0.2)";
+    ctx.stroke();
 
-    drawText("COVERAGE", 45, 519, 8, "#a8c9c5", 700);
+    drawText("COVERAGE", 45, 519, 9, "#a8c9c5", 700);
     if (gameState.level === 1) {
       const coverageGoal = getCoverageGoal();
       drawText(`${Math.round(gameState.coverage)}%  /  ${coverageGoal}% GOAL`, 330, 519, 9, "#d8e0cf", 600, "right");
@@ -1879,7 +1886,7 @@
       ctx.fillStyle = "#6fc9c8";
       ctx.fill();
     } else {
-      drawText(`AVG ${Math.round(gameState.coverage)}%  /  ${CONFIG.level2.coverageGoal}% GOAL`, 330, 519, 8, "#d8e0cf", 600, "right");
+      drawText(`AVG ${Math.round(gameState.coverage)}%  /  ${CONFIG.level2.coverageGoal}% GOAL`, 330, 519, 9, "#d8e0cf", 600, "right");
       for (const [lane, x, color] of [["A", 45, "#79d9d4"], ["B", 193, "#e6b56e"]]) {
         const laneCoverage = gameState.laneCoverage[lane];
         const lanePrefix = gameState.activeLane === lane ? "ACTIVE " : "";
@@ -1900,8 +1907,8 @@
     }
 
     const integrityColor = gameState.integrity < 0.3 ? "#ed786b" : "#d5bd88";
-    drawText("INTEGRITY", 370, 519, 8, integrityColor, 700);
-    drawText(`${Math.round(gameState.integrity * 100)}%`, 590, 519, 9, integrityColor, 700, "right");
+    drawText("INTEGRITY", 370, 519, 9, integrityColor, 700);
+    drawText(`${Math.round(gameState.integrity * 100)}%`, 590, 519, 10, integrityColor, 700, "right");
     roundedRect(370, 535, 220, 5, 2);
     ctx.fillStyle = "rgba(207, 174, 116, 0.16)";
     ctx.fill();
@@ -1917,8 +1924,8 @@
 
     const errorLimit = CONFIG.hazards.maxOffTrackError;
     const errorColor = gameState.offTrackError > getPathTolerance() ? "#ed8c72" : "#c98b70";
-    drawText("TRACE ERROR", 625, 519, 8, errorColor, 700);
-    drawText(`${Math.round(gameState.offTrackError)} PX`, 917, 519, 9, errorColor, 700, "right");
+    drawText("TRACE ERROR", 625, 519, 9, errorColor, 700);
+    drawText(`${Math.round(gameState.offTrackError)} PX`, 917, 519, 10, errorColor, 700, "right");
     roundedRect(625, 535, 292, 5, 2);
     ctx.fillStyle = "rgba(201, 107, 86, 0.16)";
     ctx.fill();
@@ -1934,50 +1941,48 @@
   }
 
   function getActiveControlHint() {
-    if (gameState.mode !== "playing") return "READY · SELECT A LEVEL OR RESTART THE CURRENT RUN";
-    if (gameState.collisionFlash > 0) return "IMPACT RECOVERY · REALIGN WITH A/D + W/S";
-    if (gameState.tideWarning && gameState.retrogradeWarning) {
-      return "DUAL TELEGRAPH · CLEAR THE GEAR ARC; COUNTER-STEER OR CLUTCH";
+    if (gameState.mode === "title") return "1 / 2 · SELECT LEVEL";
+    if (gameState.mode !== "playing") {
+      return gameState.mode === "win" && gameState.level === 1
+        ? "N / 2 · NEXT LEVEL"
+        : "R · RESTART";
     }
-    if (gameState.retrogradeWarning) return "GEAR REVERSAL SOON · CLEAR THE SWEEP ARC";
-    if (gameState.tideWarning) return "TIDE FLIP SOON · COUNTER-STEER OR BRIEFLY CLUTCH";
-
+    if (gameState.collisionFlash > 0) return "IMPACT · REALIGN";
+    if (gameState.tideWarning && gameState.retrogradeWarning) return "DUAL WARNING · CLEAR GEAR";
+    if (gameState.retrogradeWarning) return "REVERSAL · CLEAR SWEEP";
+    if (gameState.tideWarning) return "TIDE FLIP · COUNTER-STEER";
+    if (gameState.pointerSteering) return "POINTER STEER";
     const activeControls = [];
-    if (gameState.pointerSteering) activeControls.push("POINTER STEER");
     if (gameState.leftHeld || gameState.rightHeld) {
-      activeControls.push(`PRIMARY ${gameState.leftHeld ? "CCW" : "CW"}`);
+      const direction = gameState.leftHeld === gameState.rightHeld
+        ? "NEUTRAL"
+        : gameState.leftHeld ? "CCW" : "CW";
+      activeControls.push(`A/D ${direction}`);
     }
     if (gameState.upHeld || gameState.downHeld) {
-      activeControls.push(`SECONDARY ${gameState.upHeld ? "CCW" : "CW"}`);
+      const direction = gameState.upHeld === gameState.downHeld
+        ? "NEUTRAL"
+        : gameState.upHeld ? "CCW" : "CW";
+      activeControls.push(`W/S ${direction}`);
     }
-    if (gameState.fineHeld) activeControls.push("FINE");
-    if (gameState.boostHeld) activeControls.push("BOOST");
-    if (gameState.clutchHeld) activeControls.push("CLUTCH");
-    return activeControls.length > 0
-      ? `ACTIVE · ${activeControls.join("  ·  ")}`
-      : "READY · A/D STEER · W/S TRIM";
+    if (gameState.fineHeld) activeControls.push("Q FINE");
+    else if (gameState.boostHeld) activeControls.push("E BOOST");
+    if (gameState.clutchHeld) activeControls.push("SPACE CLUTCH");
+    if (activeControls.length > 0) return activeControls.join(" · ");
+    return "A/D STEER · W/S TRIM";
   }
 
   function drawFooter() {
-    ctx.strokeStyle = "rgba(189, 161, 111, 0.22)";
-    ctx.beginPath();
-    ctx.moveTo(40, 554);
-    ctx.lineTo(920, 554);
-    ctx.stroke();
     const hintColor = gameState.collisionFlash > 0
       ? "#ff9a7d"
       : gameState.tideWarning || gameState.retrogradeWarning ? "#f0bd7e" : "#9de0cf";
-    drawText("ACTIVE", 45, 563, 7, "#829498", 700);
-    drawText(getActiveControlHint(), 98, 563, 8, hintColor, 600);
-    drawText(
-      "A/D OR ←/→ STEER  ·  W/S OR ↑/↓ TRIM  ·  Q FINE  ·  E BOOST  ·  SPACE CLUTCH  ·  DRAG BLUEPRINT",
-      480,
-      576,
-      8,
-      "#778991",
-      500,
-      "center"
-    );
+    roundedRect(658, 556, 262, 24, 6);
+    ctx.fillStyle = "rgba(5, 12, 19, 0.84)";
+    ctx.fill();
+    ctx.strokeStyle = "rgba(190, 157, 99, 0.24)";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    drawText(getActiveControlHint(), 789, 568, 8, hintColor, 600, "center");
   }
 
   function drawImpactFeedback() {
