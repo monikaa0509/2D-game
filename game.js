@@ -3,6 +3,8 @@
 
   const canvas = document.getElementById("game");
   const ctx = canvas.getContext("2d");
+
+  // CONFIG
   const WIDTH = 960;
   const HEIGHT = 600;
   const CENTER_X = 480;
@@ -75,6 +77,7 @@
   const TITLE_LEVEL_TWO_BUTTON = { x: 489, y: 359, width: 195, height: 49 };
   const TAU = Math.PI * 2;
 
+  // STATE
   const gameState = {
     mode: "title",
     level: 1,
@@ -140,7 +143,6 @@
     pointerId: null
   };
   const tracePoints = [];
-  const pressedKeys = new Set();
   const targetPath = Array.from({ length: 361 }, (_, index) => {
     const angle = (index / 360) * TAU;
     const sine = Math.sin(angle);
@@ -182,6 +184,171 @@
     return { x, y, radius, phase: index * 0.61 };
   });
 
+  // INPUT
+  const pressedKeys = new Set();
+
+  function clearControls() {
+    pressedKeys.clear();
+    gameState.leftHeld = false;
+    gameState.rightHeld = false;
+    gameState.upHeld = false;
+    gameState.downHeld = false;
+    gameState.fineHeld = false;
+    gameState.boostHeld = false;
+    gameState.clutchHeld = false;
+    gameState.pointerSteering = false;
+    gameState.pointerId = null;
+    gameState.pointerAngle = gameState.playerAngle;
+  }
+
+  function syncKeyboardControls() {
+    gameState.leftHeld = pressedKeys.has("a") || pressedKeys.has("arrowleft");
+    gameState.rightHeld = pressedKeys.has("d") || pressedKeys.has("arrowright");
+    gameState.upHeld = pressedKeys.has("w") || pressedKeys.has("arrowup");
+    gameState.downHeld = pressedKeys.has("s") || pressedKeys.has("arrowdown");
+    gameState.fineHeld = pressedKeys.has("q");
+    gameState.boostHeld = pressedKeys.has("e");
+    gameState.clutchHeld = pressedKeys.has(" ");
+  }
+
+  function activate() {
+    if (gameState.mode === "win" && gameState.level === 1) {
+      advanceToLevelTwo();
+    } else if (gameState.mode !== "playing") {
+      startGame(gameState.level);
+    }
+  }
+
+  canvas.addEventListener("keydown", (event) => {
+    const key = event.key.toLowerCase();
+    if (key.startsWith("arrow") || key === " ") event.preventDefault();
+    if (event.repeat && (key === "enter" || key === " " || key === "n")) return;
+    if (key === "2" && gameState.mode === "win" && gameState.level === 1) {
+      if (!event.repeat) advanceToLevelTwo();
+      return;
+    }
+    if (key === "1" || key === "2") {
+      if (!event.repeat) startGame(Number(key));
+      return;
+    }
+    if (key === "r") {
+      if (!event.repeat) startGame(gameState.level);
+      return;
+    }
+    if (gameState.mode !== "playing") {
+      if (
+        key === "enter" ||
+        key === " " ||
+        (key === "n" && gameState.mode === "win" && gameState.level === 1)
+      ) {
+        activate();
+      }
+      return;
+    }
+
+    if (key === "tab") {
+      event.preventDefault();
+      if (gameState.level > 1 && !event.repeat) {
+        gameState.activeLane = gameState.activeLane === "A" ? "B" : "A";
+      }
+      return;
+    }
+    if (
+      key === "arrowleft" || key === "a" ||
+      key === "arrowright" || key === "d" ||
+      key === "arrowup" || key === "w" ||
+      key === "arrowdown" || key === "s" ||
+      key === "q" || key === "e" || key === " "
+    ) {
+      pressedKeys.add(key);
+      syncKeyboardControls();
+    }
+  });
+
+  canvas.addEventListener("keyup", (event) => {
+    const key = event.key.toLowerCase();
+    if (key.startsWith("arrow") || key === " ") event.preventDefault();
+    pressedKeys.delete(key);
+    syncKeyboardControls();
+  });
+
+  canvas.addEventListener("blur", clearControls);
+  window.addEventListener("blur", clearControls);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) clearControls();
+  });
+
+  function updatePointerAngle(event) {
+    const bounds = canvas.getBoundingClientRect();
+    if (!bounds.width || !bounds.height) return;
+    const x = (event.clientX - bounds.left) * WIDTH / bounds.width;
+    const y = (event.clientY - bounds.top) * HEIGHT / bounds.height;
+    const offsetX = x - BLUEPRINT_CENTER_X;
+    const offsetY = y - BLUEPRINT_CENTER_Y;
+    if (offsetX * offsetX + offsetY * offsetY < 12 * 12) return;
+    gameState.pointerAngle = Math.atan2(offsetY, offsetX);
+  }
+
+  canvas.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0 && event.pointerType !== "touch") return;
+    const bounds = canvas.getBoundingClientRect();
+    if (!bounds.width || !bounds.height) return;
+    const x = (event.clientX - bounds.left) * WIDTH / bounds.width;
+    const y = (event.clientY - bounds.top) * HEIGHT / bounds.height;
+    if (
+      gameState.mode === "playing" &&
+      gameState.level > 1 &&
+      x >= 360 && x <= 520 &&
+      y >= 470 && y <= 500
+    ) {
+      gameState.activeLane = x < 442 ? "A" : "B";
+      event.preventDefault();
+    } else if (
+      gameState.mode === "title" &&
+      pointIsInsideButton(x, y, TITLE_LEVEL_TWO_BUTTON)
+    ) {
+      startGame(2);
+    } else if (
+      (gameState.mode === "title" &&
+        pointIsInsideButton(x, y, TITLE_LEVEL_ONE_BUTTON)) ||
+      (gameState.mode !== "playing" &&
+        gameState.mode !== "title" &&
+        pointIsInsideButton(x, y, START_BUTTON))
+    ) {
+      activate();
+    } else if (
+      gameState.mode === "playing" &&
+      x >= BLUEPRINT_PANEL.x && x <= BLUEPRINT_PANEL.x + BLUEPRINT_PANEL.width &&
+      y >= BLUEPRINT_PANEL.y && y <= BLUEPRINT_PANEL.y + BLUEPRINT_PANEL.height
+    ) {
+      gameState.pointerSteering = true;
+      gameState.pointerId = event.pointerId;
+      updatePointerAngle(event);
+      if (typeof canvas.setPointerCapture === "function") {
+        canvas.setPointerCapture(event.pointerId);
+      }
+      event.preventDefault();
+    }
+    canvas.focus();
+  });
+
+  canvas.addEventListener("pointermove", (event) => {
+    if (gameState.pointerSteering && event.pointerId === gameState.pointerId) {
+      updatePointerAngle(event);
+    }
+  });
+
+  function stopPointerSteering(event) {
+    if (event.pointerId !== gameState.pointerId) return;
+    gameState.pointerSteering = false;
+    gameState.pointerId = null;
+  }
+
+  canvas.addEventListener("pointerup", stopPointerSteering);
+  canvas.addEventListener("pointercancel", stopPointerSteering);
+  canvas.addEventListener("lostpointercapture", stopPointerSteering);
+
+  // KINEMATICS
   const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
   const getWallPadding = (scaleFactor = gameState.scaleFactor) =>
     Math.max(6, 3.5 * scaleFactor + 2);
@@ -214,9 +381,6 @@
     return low;
   }
   const MAX_SAFE_PROJECTION_SCALE = findMaximumSafeProjectionScale();
-  const getLevelConfig = () => gameState.level === 1 ? CONFIG.level1 : CONFIG.level2;
-  const getPathTolerance = () => getLevelConfig().pathTolerancePixels;
-  const getCoverageGoal = () => getLevelConfig().coverageGoal;
   const angleDifference = (from, to) =>
     Math.atan2(Math.sin(to - from), Math.cos(to - from));
 
@@ -233,7 +397,6 @@
       let angle;
       let phase;
       let progress;
-      let motionDirection;
       let dwellEndpoint = null;
       let phaseRemaining;
 
@@ -243,15 +406,12 @@
         phaseRemaining = planet.forwardDuration - cycleTime;
         const eased = progress * progress * (3 - 2 * progress);
         angle = planet.baseAngle + planet.sweepAngle * eased;
-        motionDirection = Math.sign(planet.sweepAngle);
       } else if (cycleTime < planet.forwardDuration + planet.forwardDwell) {
         phase = "dwell";
         dwellEndpoint = "outer";
         const dwellTime = cycleTime - planet.forwardDuration;
-        progress = dwellTime / planet.forwardDwell;
         phaseRemaining = planet.forwardDwell - dwellTime;
         angle = planet.baseAngle + planet.sweepAngle;
-        motionDirection = 0;
       } else if (cycleTime < planet.forwardDuration + planet.forwardDwell + planet.retrogradeDuration) {
         phase = "retrograde";
         const retrogradeTime = cycleTime - planet.forwardDuration - planet.forwardDwell;
@@ -259,26 +419,20 @@
         phaseRemaining = planet.retrogradeDuration - retrogradeTime;
         const eased = progress * progress * (3 - 2 * progress);
         angle = planet.baseAngle + planet.sweepAngle * (1 - eased);
-        motionDirection = -Math.sign(planet.sweepAngle);
       } else {
         phase = "dwell";
         dwellEndpoint = "base";
         const dwellTime = cycleTime - planet.forwardDuration - planet.forwardDwell -
           planet.retrogradeDuration;
-        progress = dwellTime / planet.retrogradeDwell;
         phaseRemaining = planet.retrogradeDwell - dwellTime;
         angle = planet.baseAngle;
-        motionDirection = 0;
       }
 
       return {
         ...planet,
         angle,
         phase,
-        progress,
         phaseRemaining,
-        motionDirection,
-        dwellEndpoint,
         telegraph: phase === "dwell" && dwellEndpoint === "outer",
         tip: {
           x: planet.anchor.x + Math.cos(angle) * planet.armLength,
@@ -304,6 +458,7 @@
     }
     const x1 = originX + Math.cos(primaryAngle) * primaryLength;
     const y1 = originY + Math.sin(primaryAngle) * primaryLength;
+    // The secondary joint angle is relative, so add it to get its world-space bearing.
     const endAngle = primaryAngle + secondaryRelativeAngle;
     const x2 = x1 + Math.cos(endAngle) * secondaryLength;
     const y2 = y1 + Math.sin(endAngle) * secondaryLength;
@@ -331,6 +486,7 @@
       throw new RangeError("Projection coordinates, scale, and offset must be finite; scale must be positive.");
     }
 
+    // Convert the miniature nib into wall space around its center, preserving the configured offset.
     return {
       x: WALL_CENTER_X + offset.x + localX * scaleFactor,
       y: WALL_CENTER_Y + offset.y + localY * scaleFactor
@@ -401,6 +557,35 @@
       offset: { ...gameState.projectionOffset }
     })
   });
+
+  // TIDE
+  function updateTideState(tideConfig) {
+    const tideLength = tideConfig.interval;
+    const tideCycle = gameState.levelTime / tideLength;
+    const cycleNumber = Math.floor(tideCycle);
+    const progress = tideCycle - cycleNumber;
+    gameState.tideProgress = progress;
+    gameState.tideDuration = tideLength;
+    gameState.tidePhase = cycleNumber % 2 === 0 ? "ebb" : "flood";
+    gameState.currentDirection = gameState.tidePhase === "ebb" ? 1 : -1;
+    gameState.tideTimeRemaining = Math.max(0, tideLength * (1 - progress));
+    gameState.tideWarning = gameState.tideTimeRemaining <= tideConfig.warning;
+    const warningFade = gameState.tideWarning
+      ? clamp(gameState.tideTimeRemaining / tideConfig.warning, 0, 1)
+      : 1;
+    gameState.currentStrength = clamp(
+      Math.sin(Math.PI * progress) * warningFade,
+      0,
+      1
+    );
+    gameState.currentTorque = gameState.currentDirection *
+      tideConfig.maxTorque * gameState.currentStrength;
+  }
+
+  // LEVELS
+  const getLevelConfig = () => gameState.level === 1 ? CONFIG.level1 : CONFIG.level2;
+  const getPathTolerance = () => getLevelConfig().pathTolerancePixels;
+  const getCoverageGoal = () => getLevelConfig().coverageGoal;
 
   function startGame(level = 1) {
     if (level !== 1 && level !== 2) {
@@ -481,84 +666,6 @@
     clearControls();
   }
 
-  function clearControls() {
-    pressedKeys.clear();
-    gameState.leftHeld = false;
-    gameState.rightHeld = false;
-    gameState.upHeld = false;
-    gameState.downHeld = false;
-    gameState.fineHeld = false;
-    gameState.boostHeld = false;
-    gameState.clutchHeld = false;
-    gameState.pointerSteering = false;
-    gameState.pointerId = null;
-    gameState.pointerAngle = gameState.playerAngle;
-  }
-
-  function syncKeyboardControls() {
-    gameState.leftHeld = pressedKeys.has("a") || pressedKeys.has("arrowleft");
-    gameState.rightHeld = pressedKeys.has("d") || pressedKeys.has("arrowright");
-    gameState.upHeld = pressedKeys.has("w") || pressedKeys.has("arrowup");
-    gameState.downHeld = pressedKeys.has("s") || pressedKeys.has("arrowdown");
-    gameState.fineHeld = pressedKeys.has("q");
-    gameState.boostHeld = pressedKeys.has("e");
-    gameState.clutchHeld = pressedKeys.has(" ");
-  }
-
-  function updateVisualEffects(dt) {
-    gameState.retrogradeFlash = Math.max(0, gameState.retrogradeFlash - dt);
-    gameState.collisionFlash = Math.max(0, gameState.collisionFlash - dt);
-    gameState.screenShakeTime = Math.max(0, gameState.screenShakeTime - dt);
-    if (gameState.screenShakeTime === 0) gameState.screenShakeMagnitude = 0;
-    gameState.accuracySparkCooldown = Math.max(0, gameState.accuracySparkCooldown - dt);
-    gameState.visualIntegrity += (gameState.integrity - gameState.visualIntegrity) *
-      (1 - Math.exp(-dt * 5));
-
-    for (const spark of gameState.sparkParticles) {
-      spark.x += spark.vx * dt;
-      spark.y += spark.vy * dt;
-      spark.vy += 14 * dt;
-      spark.life -= dt;
-    }
-    gameState.sparkParticles = gameState.sparkParticles.filter((spark) => spark.life > 0);
-  }
-
-  function spawnSparkBurst(x, y, impact = false) {
-    const particleCount = impact ? 8 : 5;
-    for (let index = 0; index < particleCount; index += 1) {
-      const angle = (index / particleCount) * TAU + gameState.visualTime * 0.7;
-      const speed = (impact ? 32 : 20) + (index % 3) * 5;
-      const life = (impact ? 0.3 : 0.22) + (index % 3) * 0.035;
-      gameState.sparkParticles.push({
-        x,
-        y,
-        vx: Math.cos(angle) * speed,
-        vy: Math.sin(angle) * speed,
-        life,
-        maxLife: life,
-        radius: impact ? 1.7 : 1.25,
-        color: impact
-          ? index % 2 === 0 ? "#ff9278" : "#f0c17c"
-          : index % 2 === 0 ? "#9ce9e8" : "#e8ce8e"
-      });
-    }
-    if (gameState.sparkParticles.length > 96) {
-      gameState.sparkParticles.splice(0, gameState.sparkParticles.length - 96);
-    }
-  }
-
-  function triggerCollisionFeedback(x, y, strong) {
-    const alreadyShaking = gameState.screenShakeTime > 0;
-    const duration = strong ? 0.24 : 0.17;
-    gameState.collisionFlash = Math.max(gameState.collisionFlash, strong ? 0.48 : 0.34);
-    gameState.screenShakeDuration = Math.max(alreadyShaking ? gameState.screenShakeTime : 0, duration);
-    gameState.screenShakeTime = Math.max(gameState.screenShakeTime, duration);
-    gameState.screenShakeMagnitude = Math.max(alreadyShaking ? gameState.screenShakeMagnitude : 0, strong ? 3.2 : 1.8);
-    gameState.hitStopRemaining = Math.max(gameState.hitStopRemaining, strong ? 0.06 : 0.035);
-    gameState.accuracySparkCooldown = Math.max(gameState.accuracySparkCooldown, 0.12);
-    spawnSparkBurst(x, y, true);
-  }
-
   function update(dt) {
     gameState.visualTime += dt;
     updateVisualEffects(dt);
@@ -587,26 +694,7 @@
 
     const levelConfig = getLevelConfig();
     const tideConfig = levelConfig.tide;
-    const tideLength = tideConfig.interval;
-    const tideCycle = gameState.levelTime / tideLength;
-    const cycleNumber = Math.floor(tideCycle);
-    const progress = tideCycle - cycleNumber;
-    gameState.tideProgress = progress;
-    gameState.tideDuration = tideLength;
-    gameState.tidePhase = cycleNumber % 2 === 0 ? "ebb" : "flood";
-    gameState.currentDirection = gameState.tidePhase === "ebb" ? 1 : -1;
-    gameState.tideTimeRemaining = Math.max(0, tideLength * (1 - progress));
-    gameState.tideWarning = gameState.tideTimeRemaining <= tideConfig.warning;
-    const warningFade = gameState.tideWarning
-      ? clamp(gameState.tideTimeRemaining / tideConfig.warning, 0, 1)
-      : 1;
-    gameState.currentStrength = clamp(
-      Math.sin(Math.PI * progress) * warningFade,
-      0,
-      1
-    );
-    gameState.currentTorque = gameState.currentDirection *
-      tideConfig.maxTorque * gameState.currentStrength;
+    updateTideState(tideConfig);
 
     if (gameState.level === 1) {
       const previousTutorialStep = gameState.tutorialStep;
@@ -798,6 +886,61 @@
     gameState.pinCollision = false;
     gameState.wallCollision = false;
     clearControls();
+  }
+
+  // COLLISIONS
+  function updateVisualEffects(dt) {
+    gameState.retrogradeFlash = Math.max(0, gameState.retrogradeFlash - dt);
+    gameState.collisionFlash = Math.max(0, gameState.collisionFlash - dt);
+    gameState.screenShakeTime = Math.max(0, gameState.screenShakeTime - dt);
+    if (gameState.screenShakeTime === 0) gameState.screenShakeMagnitude = 0;
+    gameState.accuracySparkCooldown = Math.max(0, gameState.accuracySparkCooldown - dt);
+    gameState.visualIntegrity += (gameState.integrity - gameState.visualIntegrity) *
+      (1 - Math.exp(-dt * 5));
+
+    for (const spark of gameState.sparkParticles) {
+      spark.x += spark.vx * dt;
+      spark.y += spark.vy * dt;
+      spark.vy += 14 * dt;
+      spark.life -= dt;
+    }
+    gameState.sparkParticles = gameState.sparkParticles.filter((spark) => spark.life > 0);
+  }
+
+  function spawnSparkBurst(x, y, impact = false) {
+    const particleCount = impact ? 8 : 5;
+    for (let index = 0; index < particleCount; index += 1) {
+      const angle = (index / particleCount) * TAU + gameState.visualTime * 0.7;
+      const speed = (impact ? 32 : 20) + (index % 3) * 5;
+      const life = (impact ? 0.3 : 0.22) + (index % 3) * 0.035;
+      gameState.sparkParticles.push({
+        x,
+        y,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed,
+        life,
+        maxLife: life,
+        radius: impact ? 1.7 : 1.25,
+        color: impact
+          ? index % 2 === 0 ? "#ff9278" : "#f0c17c"
+          : index % 2 === 0 ? "#9ce9e8" : "#e8ce8e"
+      });
+    }
+    if (gameState.sparkParticles.length > 96) {
+      gameState.sparkParticles.splice(0, gameState.sparkParticles.length - 96);
+    }
+  }
+
+  function triggerCollisionFeedback(x, y, strong) {
+    const alreadyShaking = gameState.screenShakeTime > 0;
+    const duration = strong ? 0.24 : 0.17;
+    gameState.collisionFlash = Math.max(gameState.collisionFlash, strong ? 0.48 : 0.34);
+    gameState.screenShakeDuration = Math.max(alreadyShaking ? gameState.screenShakeTime : 0, duration);
+    gameState.screenShakeTime = Math.max(gameState.screenShakeTime, duration);
+    gameState.screenShakeMagnitude = Math.max(alreadyShaking ? gameState.screenShakeMagnitude : 0, strong ? 3.2 : 1.8);
+    gameState.hitStopRemaining = Math.max(gameState.hitStopRemaining, strong ? 0.06 : 0.035);
+    gameState.accuracySparkCooldown = Math.max(gameState.accuracySparkCooldown, 0.12);
+    spawnSparkBurst(x, y, true);
   }
 
   function pointToSegmentDistanceSquared(point, start, end) {
@@ -1098,6 +1241,7 @@
     }
   }
 
+  // RENDER
   function roundedRect(x, y, width, height, radius) {
     ctx.beginPath();
     ctx.roundRect(x, y, width, height, radius);
@@ -2131,7 +2275,6 @@
         stability: "TRACE STABILITY DEPLETED",
         error: "OFF-TRACK ERROR LIMIT REACHED",
         hazards: "CRITICAL COLLISION LIMIT EXCEEDED",
-        time: "TIME LIMIT EXPIRED",
         accuracy: "TRACE ERROR TOO HIGH AT TIME LIMIT"
       };
       const stats = gameState.finalStats;
@@ -2209,89 +2352,7 @@
     drawOverlay();
   }
 
-  let previousTime = 0;
-  function frame(timestamp) {
-    if (!Number.isFinite(timestamp)) {
-      requestAnimationFrame(frame);
-      return;
-    }
-    const rawDt = previousTime === 0
-      ? 0
-      : Math.max(0, (timestamp - previousTime) / 1000);
-    const dt = Math.min(rawDt, CONFIG.frameDeltaLimit);
-    previousTime = timestamp;
-    update(dt);
-    render();
-    requestAnimationFrame(frame);
-  }
-
-  function activate() {
-    if (gameState.mode === "win" && gameState.level === 1) {
-      advanceToLevelTwo();
-    } else if (gameState.mode !== "playing") {
-      startGame(gameState.level);
-    }
-  }
-
-  canvas.addEventListener("keydown", (event) => {
-    const key = event.key.toLowerCase();
-    if (key.startsWith("arrow") || key === " ") event.preventDefault();
-    if (event.repeat && (key === "enter" || key === " " || key === "n")) return;
-    if (key === "2" && gameState.mode === "win" && gameState.level === 1) {
-      if (!event.repeat) advanceToLevelTwo();
-      return;
-    }
-    if (key === "1" || key === "2") {
-      if (!event.repeat) startGame(Number(key));
-      return;
-    }
-    if (key === "r") {
-      if (!event.repeat) startGame(gameState.level);
-      return;
-    }
-    if (gameState.mode !== "playing") {
-      if (
-        key === "enter" ||
-        key === " " ||
-        (key === "n" && gameState.mode === "win" && gameState.level === 1)
-      ) {
-        activate();
-      }
-      return;
-    }
-
-    if (key === "tab") {
-      event.preventDefault();
-      if (gameState.level > 1 && !event.repeat) {
-        gameState.activeLane = gameState.activeLane === "A" ? "B" : "A";
-      }
-      return;
-    }
-    if (
-      key === "arrowleft" || key === "a" ||
-      key === "arrowright" || key === "d" ||
-      key === "arrowup" || key === "w" ||
-      key === "arrowdown" || key === "s" ||
-      key === "q" || key === "e" || key === " "
-    ) {
-      pressedKeys.add(key);
-      syncKeyboardControls();
-    }
-  });
-
-  canvas.addEventListener("keyup", (event) => {
-    const key = event.key.toLowerCase();
-    if (key.startsWith("arrow") || key === " ") event.preventDefault();
-    pressedKeys.delete(key);
-    syncKeyboardControls();
-  });
-
-  canvas.addEventListener("blur", clearControls);
-  window.addEventListener("blur", clearControls);
-  document.addEventListener("visibilitychange", () => {
-    if (document.hidden) clearControls();
-  });
-
+  // LOOP
   function resizeCanvas() {
     const bounds = canvas.getBoundingClientRect();
     if (
@@ -2320,75 +2381,21 @@
 
   window.addEventListener("resize", resizeCanvas);
 
-  function updatePointerAngle(event) {
-    const bounds = canvas.getBoundingClientRect();
-    if (!bounds.width || !bounds.height) return;
-    const x = (event.clientX - bounds.left) * WIDTH / bounds.width;
-    const y = (event.clientY - bounds.top) * HEIGHT / bounds.height;
-    const offsetX = x - BLUEPRINT_CENTER_X;
-    const offsetY = y - BLUEPRINT_CENTER_Y;
-    if (offsetX * offsetX + offsetY * offsetY < 12 * 12) return;
-    gameState.pointerAngle = Math.atan2(offsetY, offsetX);
-  }
-
-  canvas.addEventListener("pointerdown", (event) => {
-    if (event.button !== 0 && event.pointerType !== "touch") return;
-    const bounds = canvas.getBoundingClientRect();
-    if (!bounds.width || !bounds.height) return;
-    const x = (event.clientX - bounds.left) * WIDTH / bounds.width;
-    const y = (event.clientY - bounds.top) * HEIGHT / bounds.height;
-    if (
-      gameState.mode === "playing" &&
-      gameState.level > 1 &&
-      x >= 360 && x <= 520 &&
-      y >= 470 && y <= 500
-    ) {
-      gameState.activeLane = x < 442 ? "A" : "B";
-      event.preventDefault();
-    } else if (
-      gameState.mode === "title" &&
-      pointIsInsideButton(x, y, TITLE_LEVEL_TWO_BUTTON)
-    ) {
-      startGame(2);
-    } else if (
-      (gameState.mode === "title" &&
-        pointIsInsideButton(x, y, TITLE_LEVEL_ONE_BUTTON)) ||
-      (gameState.mode !== "playing" &&
-        gameState.mode !== "title" &&
-        pointIsInsideButton(x, y, START_BUTTON))
-    ) {
-      activate();
-    } else if (
-      gameState.mode === "playing" &&
-      x >= BLUEPRINT_PANEL.x && x <= BLUEPRINT_PANEL.x + BLUEPRINT_PANEL.width &&
-      y >= BLUEPRINT_PANEL.y && y <= BLUEPRINT_PANEL.y + BLUEPRINT_PANEL.height
-    ) {
-      gameState.pointerSteering = true;
-      gameState.pointerId = event.pointerId;
-      updatePointerAngle(event);
-      if (typeof canvas.setPointerCapture === "function") {
-        canvas.setPointerCapture(event.pointerId);
-      }
-      event.preventDefault();
+  let previousTime = 0;
+  function frame(timestamp) {
+    if (!Number.isFinite(timestamp)) {
+      requestAnimationFrame(frame);
+      return;
     }
-    canvas.focus();
-  });
-
-  canvas.addEventListener("pointermove", (event) => {
-    if (gameState.pointerSteering && event.pointerId === gameState.pointerId) {
-      updatePointerAngle(event);
-    }
-  });
-
-  function stopPointerSteering(event) {
-    if (event.pointerId !== gameState.pointerId) return;
-    gameState.pointerSteering = false;
-    gameState.pointerId = null;
+    const rawDt = previousTime === 0
+      ? 0
+      : Math.max(0, (timestamp - previousTime) / 1000);
+    const dt = Math.min(rawDt, CONFIG.frameDeltaLimit);
+    previousTime = timestamp;
+    update(dt);
+    render();
+    requestAnimationFrame(frame);
   }
-
-  canvas.addEventListener("pointerup", stopPointerSteering);
-  canvas.addEventListener("pointercancel", stopPointerSteering);
-  canvas.addEventListener("lostpointercapture", stopPointerSteering);
 
   resizeCanvas();
   canvas.focus();
