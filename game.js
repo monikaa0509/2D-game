@@ -24,6 +24,8 @@
   const CONFIG = Object.freeze({
     frameDeltaLimit: 0.05,
     runTimeLimit: 90,
+    traceLifetimeSeconds: 3,
+    wallTrailFadeSeconds: 1.2,
     level1: {
       duration: 45, alignmentCalloutAt: 4, practiceWindow: 2,
       pathTolerancePixels: 20, coverageGoal: 65,
@@ -219,7 +221,7 @@
     }
   }
 
-  canvas.addEventListener("keydown", (event) => {
+  window.addEventListener("keydown", (event) => {
     const key = event.key.toLowerCase();
     if (key.startsWith("arrow") || key === " ") event.preventDefault();
     if (event.repeat && (key === "enter" || key === " " || key === "n")) return;
@@ -265,7 +267,7 @@
     }
   });
 
-  canvas.addEventListener("keyup", (event) => {
+  window.addEventListener("keyup", (event) => {
     const key = event.key.toLowerCase();
     if (key.startsWith("arrow") || key === " ") event.preventDefault();
     pressedKeys.delete(key);
@@ -789,7 +791,14 @@
     }
 
     const linkage = getPlayerLinkagePositions(0, 0);
-    tracePoints.push({ x: linkage.x2, y: linkage.y2 });
+    for (const point of tracePoints) point.age += dt;
+    while (
+      tracePoints.length > 0 &&
+      tracePoints[0].age >= CONFIG.traceLifetimeSeconds
+    ) {
+      tracePoints.shift();
+    }
+    tracePoints.push({ x: linkage.x2, y: linkage.y2, age: 0 });
     if (tracePoints.length > 180) tracePoints.shift();
     updatePathValidation(dt, linkage, previousPlayerAngle, previousSecondaryAngle);
 
@@ -1570,6 +1579,34 @@
     }
   }
 
+  function drawEngravedMarkings() {
+    const markings = [
+      { angle: 0, label: "000°" },
+      { angle: Math.PI / 2, label: "090°" },
+      { angle: Math.PI, label: "180°" },
+      { angle: Math.PI * 1.5, label: "270°" }
+    ];
+    for (const marking of markings) {
+      const cosine = Math.cos(marking.angle);
+      const sine = Math.sin(marking.angle);
+      ctx.beginPath();
+      ctx.moveTo(cosine * 109, sine * 109);
+      ctx.lineTo(cosine * 113, sine * 113);
+      ctx.strokeStyle = "rgba(225, 194, 136, 0.68)";
+      ctx.lineWidth = 0.8;
+      ctx.stroke();
+      drawText(
+        marking.label,
+        cosine * 120,
+        sine * 120,
+        5.5,
+        "rgba(218, 190, 139, 0.68)",
+        600,
+        "center"
+      );
+    }
+  }
+
   function drawOrbit() {
     ctx.save();
     ctx.translate(BLUEPRINT_CENTER_X, BLUEPRINT_CENTER_Y);
@@ -1589,6 +1626,7 @@
       ctx.stroke();
     }
     ctx.setLineDash([]);
+    drawEngravedMarkings();
 
     for (let degree = 0; degree < 360; degree += tutorialMode ? 15 : 1) {
       const angle = (degree * Math.PI) / 180;
@@ -1996,14 +2034,14 @@
   function drawProjectedTrace() {
     if (tracePoints.length < 2) return;
     for (let index = 1; index < tracePoints.length; index += 1) {
-      const age = index / tracePoints.length;
       const previous = mapMiniatureToProjection(tracePoints[index - 1].x, tracePoints[index - 1].y);
       const current = mapMiniatureToProjection(tracePoints[index].x, tracePoints[index].y);
       ctx.beginPath();
       ctx.moveTo(previous.x, previous.y);
       ctx.lineTo(current.x, current.y);
-      ctx.strokeStyle = `rgba(104, 226, 224, ${0.16 + age * 0.76})`;
-      ctx.lineWidth = 1.2 + age * 2;
+      const fade = Math.exp(-tracePoints[index].age / CONFIG.wallTrailFadeSeconds);
+      ctx.strokeStyle = `rgba(104, 226, 224, ${0.42 * fade})`;
+      ctx.lineWidth = 1 + fade * 1.4;
       ctx.stroke();
     }
   }
@@ -2208,6 +2246,30 @@
 
     const isWin = gameState.mode === "win";
     const isLevelOneWin = isWin && gameState.finalStats.level === 1;
+    if (!isTitle) {
+      const badgeWidth = 118;
+      const badgeX = (WIDTH - badgeWidth) / 2;
+      const badgeColor = isWin ? "#9ce0cf" : "#f0a08a";
+      roundedRect(badgeX, 150, badgeWidth, 18, 8);
+      ctx.fillStyle = isWin
+        ? "rgba(59, 137, 119, 0.2)"
+        : "rgba(154, 63, 54, 0.2)";
+      ctx.fill();
+      ctx.strokeStyle = isWin
+        ? "rgba(117, 209, 183, 0.8)"
+        : "rgba(234, 126, 103, 0.82)";
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      drawText(
+        `${isWin ? "WIN" : "LOSS"}  ·  LEVEL 0${gameState.finalStats.level}`,
+        WIDTH / 2,
+        159,
+        7,
+        badgeColor,
+        700,
+        "center"
+      );
+    }
     const heading = isTitle
       ? "ORRERY PANTOGRAPH"
       : isLevelOneWin ? "LEVEL 1 COMPLETE" : isWin ? "TRACE COMPLETE" : "RUN ENDED";
