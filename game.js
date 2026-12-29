@@ -563,7 +563,10 @@
     gameState.visualTime += dt;
     updateVisualEffects(dt);
     if (gameState.mode !== "playing") {
-      if (gameState.mode === "title") gameState.secondaryAngle += 0.22 * dt;
+      if (gameState.mode === "title") {
+        gameState.playerAngle += 0.12 * dt;
+        gameState.secondaryAngle += 0.18 * dt;
+      }
       return;
     }
 
@@ -1147,6 +1150,7 @@
     ctx.fillRect(31, 23, 2, 25);
     drawText("ORRERY  /  PANTOGRAPH", 45, 30, 13, "#e1d5bc", 600);
     drawText("TIDAL ALIGNMENT INSTRUMENT", 45, 49, 9, "#71818b", 500);
+    if (gameState.mode === "title") return;
 
     roundedRect(253, 13, 105, 44, 6);
     ctx.fillStyle = "rgba(190, 157, 99, 0.1)";
@@ -1861,6 +1865,8 @@
   }
 
   function drawSideReadouts() {
+    if (gameState.mode === "title") return;
+
     roundedRect(28, 509, 904, 42, 6);
     ctx.fillStyle = "rgba(5, 12, 19, 0.88)";
     ctx.fill();
@@ -1973,6 +1979,8 @@
   }
 
   function drawFooter() {
+    if (gameState.mode === "title") return;
+
     const hintColor = gameState.collisionFlash > 0
       ? "#ff9a7d"
       : gameState.tideWarning || gameState.retrogradeWarning ? "#f0bd7e" : "#9de0cf";
@@ -2006,19 +2014,23 @@
     ctx.restore();
   }
 
-  function drawOverlayButton(button, label, fontSize = 11) {
+  function drawOverlayButton(button, label, fontSize = 11, primary = false) {
     roundedRect(button.x, button.y, button.width, button.height, 5);
-    ctx.fillStyle = "rgba(193, 160, 99, 0.15)";
+    ctx.fillStyle = primary
+      ? "rgba(193, 160, 99, 0.3)"
+      : "rgba(193, 160, 99, 0.15)";
     ctx.fill();
-    ctx.strokeStyle = "rgba(213, 181, 123, 0.65)";
+    ctx.strokeStyle = primary
+      ? "rgba(235, 204, 143, 0.95)"
+      : "rgba(213, 181, 123, 0.65)";
     ctx.stroke();
     drawText(
       label,
       button.x + button.width / 2,
       button.y + button.height / 2,
       fontSize,
-      "#e0c78f",
-      600,
+      primary ? "#f2dfb5" : "#e0c78f",
+      primary ? 700 : 600,
       "center"
     );
   }
@@ -2031,7 +2043,10 @@
   function drawOverlay() {
     if (gameState.mode === "playing") return;
 
-    ctx.fillStyle = "rgba(4, 10, 16, 0.67)";
+    const isTitle = gameState.mode === "title";
+    ctx.fillStyle = isTitle
+      ? "rgba(4, 10, 16, 0.42)"
+      : "rgba(4, 10, 16, 0.67)";
     ctx.fillRect(0, 70, WIDTH, HEIGHT - 70);
 
     const panelX = 256;
@@ -2039,32 +2054,76 @@
     const panelWidth = 448;
     const panelHeight = 344;
     roundedRect(panelX, panelY, panelWidth, panelHeight, 9);
-    ctx.fillStyle = "rgba(11, 22, 31, 0.97)";
+    ctx.fillStyle = isTitle
+      ? "rgba(9, 19, 28, 0.94)"
+      : "rgba(11, 22, 31, 0.97)";
     ctx.fill();
     ctx.strokeStyle = "rgba(194, 163, 108, 0.48)";
     ctx.lineWidth = 1;
     ctx.stroke();
 
-    const isTitle = gameState.mode === "title";
     const isWin = gameState.mode === "win";
     const isLevelOneWin = isWin && gameState.finalStats.level === 1;
     const heading = isTitle
-      ? "ORRERY"
+      ? "ORRERY PANTOGRAPH"
       : isLevelOneWin ? "LEVEL 1 COMPLETE" : isWin ? "TRACE COMPLETE" : "RUN ENDED";
-    drawText(heading, WIDTH / 2, 193, isTitle ? 29 : 26, "#e3d5b6", 500, "center");
+    drawText(heading, WIDTH / 2, 190, isTitle ? 25 : 26, "#e3d5b6", 600, "center");
     drawText(
-      isTitle ? "PANTOGRAPH" : `PANTOGRAPH  /  LEVEL 0${gameState.finalStats.level}`,
+      isTitle
+        ? "TIDAL ALIGNMENT · SCALE-DRIVEN TRACING"
+        : `PANTOGRAPH  /  LEVEL 0${gameState.finalStats.level}`,
       WIDTH / 2,
-      224,
-      12,
+      216,
+      isTitle ? 8 : 12,
       "#c4a76f",
       600,
       "center"
     );
 
     if (isTitle) {
-      drawText("Level 1 teaches the linkage; Level 2 starts the dual-lane hazard test.", WIDTH / 2, 277, 11, "#aab6b8", 400, "center");
-      drawText(`Learn the 1:1 blueprint, ${gameState.scaleFactor.toFixed(1)}× projection, and gentle tide drift.`, WIDTH / 2, 298, 11, "#aab6b8", 400, "center");
+      drawText("OBJECTIVE", WIDTH / 2, 244, 8, "#82c8c5", 700, "center");
+      drawText(
+        "Trace the miniature blueprint as the wall draws a magnified copy.",
+        WIDTH / 2,
+        262,
+        10,
+        "#d5d1c3",
+        500,
+        "center"
+      );
+      drawText(
+        "Keep the nib on-path; Level 2 adds dual lanes, tides, and reversing gears.",
+        WIDTH / 2,
+        280,
+        9,
+        "#aab6b8",
+        400,
+        "center"
+      );
+      ctx.strokeStyle = "rgba(194, 163, 108, 0.22)";
+      ctx.beginPath();
+      ctx.moveTo(302, 296);
+      ctx.lineTo(658, 296);
+      ctx.stroke();
+      drawText("CONTROLS", WIDTH / 2, 310, 8, "#c4a76f", 700, "center");
+      drawText(
+        "A/D or ←/→ steer  ·  W/S or ↑/↓ trim",
+        WIDTH / 2,
+        325,
+        9,
+        "#c5ceca",
+        500,
+        "center"
+      );
+      drawText(
+        "Q fine  ·  E boost  ·  Space clutch  ·  drag blueprint to steer",
+        WIDTH / 2,
+        340,
+        8,
+        "#9eacad",
+        500,
+        "center"
+      );
     } else {
       const reasonLabels = {
         coverage: "COVERAGE TARGET NOT REACHED",
@@ -2104,8 +2163,8 @@
     }
 
     if (isTitle) {
-      drawOverlayButton(TITLE_LEVEL_ONE_BUTTON, "LEVEL 1 · TUTORIAL", 9);
-      drawOverlayButton(TITLE_LEVEL_TWO_BUTTON, "TEST LEVEL 2", 9);
+      drawOverlayButton(TITLE_LEVEL_ONE_BUTTON, "START LEVEL 1", 10, true);
+      drawOverlayButton(TITLE_LEVEL_TWO_BUTTON, "LEVEL 2 · CHALLENGE", 9);
     } else {
       const buttonLabel = isLevelOneWin
         ? "NEXT LEVEL: LEVEL 2"
@@ -2114,7 +2173,7 @@
     }
     drawText(
       isTitle
-        ? "PRESS 1 OR 2 TO SELECT A LEVEL  ·  A / D STEER  ·  W / S TRIM"
+        ? "CLICK START  ·  ENTER / 1 STARTS LEVEL 1  ·  2 DIRECT-STARTS LEVEL 2"
         : isLevelOneWin
           ? "PRESS N OR 2 TO CONTINUE  ·  R RESTARTS LEVEL 1  ·  1 RETESTS LEVEL 1"
           : `PRESS R TO RESTART LEVEL ${gameState.level}  ·  PRESS 1/2 TO SWITCH LEVELS`,
