@@ -23,10 +23,12 @@
   const MAX_TIDE_TORQUE = 1.4;
   const TIDE_DAMPING = 1.6;
   const MAX_TIDE_DRIFT = 1.1;
-  const TUTORIAL_TIDE_DURATION = 12;
+  const TUTORIAL_TIDE_DURATION = 16;
   const TUTORIAL_TIDE_TORQUE = 0.38;
   const TUTORIAL_MAX_TIDE_DRIFT = 0.3;
   const LEVEL_1_DURATION = 45;
+  const LEVEL_1_PATH_TOLERANCE_PIXELS = 20;
+  const LEVEL_1_COVERAGE_GOAL = 65;
   const COVERAGE_WIN_THRESHOLD = 90;
   const RUN_TIME_LIMIT = 90;
   const MAX_OFFTRACK_ERROR = 64;
@@ -80,6 +82,8 @@
     checkpointHits: [],
     pinContacts: [],
     visualTime: 0,
+    tutorialStep: 0,
+    tutorialStepStartedAt: 0,
     leftHeld: false,
     rightHeld: false,
     upHeld: false,
@@ -153,6 +157,12 @@
   });
 
   const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+  const getPathTolerance = () => gameState.level === 1
+    ? LEVEL_1_PATH_TOLERANCE_PIXELS
+    : PATH_TOLERANCE_PIXELS;
+  const getCoverageGoal = () => gameState.level === 1
+    ? LEVEL_1_COVERAGE_GOAL
+    : COVERAGE_WIN_THRESHOLD;
   const angleDifference = (from, to) =>
     Math.atan2(Math.sin(to - from), Math.cos(to - from));
 
@@ -339,6 +349,8 @@
     gameState.accuracySparkCooldown = 0;
     gameState.sparkParticles.length = 0;
     gameState.visualTime = 0;
+    gameState.tutorialStep = 0;
+    gameState.tutorialStepStartedAt = 0;
     gameState.retrogradeAngles = getRetrogradeArmStates(0).map((planet) => planet.angle);
     gameState.retrogradeContacts.fill(false);
     gameState.retrogradeCooldowns.fill(0);
@@ -473,6 +485,24 @@
     const maxTideTorque = gameState.level === 1 ? TUTORIAL_TIDE_TORQUE : MAX_TIDE_TORQUE;
     gameState.currentTorque = gameState.currentDirection * maxTideTorque * gameState.currentStrength;
 
+    if (gameState.level === 1) {
+      const previousTutorialStep = gameState.tutorialStep;
+      if (gameState.tutorialStep === 0 && gameState.levelTime >= 4) {
+        gameState.tutorialStep = 1;
+      } else if (gameState.tutorialStep === 1 && gameState.tideWarning) {
+        gameState.tutorialStep = 2;
+      } else if (
+        gameState.tutorialStep === 2 &&
+        gameState.tidePhase === "flood" &&
+        gameState.tideProgress >= 0.25
+      ) {
+        gameState.tutorialStep = 3;
+      }
+      if (gameState.tutorialStep !== previousTutorialStep) {
+        gameState.tutorialStepStartedAt = gameState.levelTime;
+      }
+    }
+
     const direction = gameState.currentDirection;
     const targetSpeed = gameState.level === 1 ? 0.32 : 0.72;
     const playerSpeed = gameState.level === 1 ? 2.6 : 3;
@@ -541,13 +571,22 @@
       finishRun("lose", "integrity");
     } else if (gameState.stability <= 0) {
       finishRun("lose", "stability");
-    } else if (gameState.offTrackError >= MAX_OFFTRACK_ERROR) {
+    } else if (gameState.level > 1 && gameState.offTrackError >= MAX_OFFTRACK_ERROR) {
       finishRun("lose", "error");
     } else if (gameState.collisionCount > MAX_COLLISIONS) {
       finishRun("lose", "hazards");
     } else if (
+      gameState.level === 1 &&
+      gameState.tutorialStep === 3 &&
+      gameState.levelTime - gameState.tutorialStepStartedAt >= 2 &&
+      gameState.coverage >= LEVEL_1_COVERAGE_GOAL &&
+      gameState.offTrackError <= LEVEL_1_PATH_TOLERANCE_PIXELS
+    ) {
+      advanceToLevelTwo();
+    } else if (
+      gameState.level > 1 &&
       gameState.coverage >= COVERAGE_WIN_THRESHOLD &&
-      gameState.offTrackError <= PATH_TOLERANCE_PIXELS &&
+      gameState.offTrackError <= getPathTolerance() &&
       gameState.elapsedTime <= RUN_TIME_LIMIT
     ) {
       finishRun("win", "coverage");
@@ -557,27 +596,31 @@
         : "accuracy";
       finishRun("lose", reason);
     } else if (gameState.level === 1 && gameState.levelTime >= LEVEL_1_DURATION) {
-      gameState.level = 2;
-      gameState.levelTime = 0;
-      gameState.tidePhase = "ebb";
-      gameState.tideProgress = 0;
-      gameState.tideDuration = 5.25;
-      gameState.tideTimeRemaining = 5.25;
-      gameState.tideWarning = false;
-      gameState.currentDirection = 1;
-      gameState.currentStrength = 0;
-      gameState.currentTorque = 0;
-      gameState.secondaryAngularVelocity = 0;
-      gameState.stability = clamp(gameState.stability + 0.16, 0, 1);
-      gameState.retrogradeAngles = getRetrogradeArmStates(gameState.elapsedTime)
-        .map((planet) => planet.angle);
-      gameState.retrogradeContacts.fill(false);
-      gameState.retrogradeCooldowns.fill(0);
-      gameState.pinContacts.fill(false);
-      gameState.retrogradeCollision = false;
-      gameState.pinCollision = false;
-      gameState.wallCollision = false;
+      advanceToLevelTwo();
     }
+  }
+
+  function advanceToLevelTwo() {
+    gameState.level = 2;
+    gameState.levelTime = 0;
+    gameState.tidePhase = "ebb";
+    gameState.tideProgress = 0;
+    gameState.tideDuration = 5.25;
+    gameState.tideTimeRemaining = 5.25;
+    gameState.tideWarning = false;
+    gameState.currentDirection = 1;
+    gameState.currentStrength = 0;
+    gameState.currentTorque = 0;
+    gameState.secondaryAngularVelocity = 0;
+    gameState.stability = clamp(gameState.stability + 0.16, 0, 1);
+    gameState.retrogradeAngles = getRetrogradeArmStates(gameState.elapsedTime)
+      .map((planet) => planet.angle);
+    gameState.retrogradeContacts.fill(false);
+    gameState.retrogradeCooldowns.fill(0);
+    gameState.pinContacts.fill(false);
+    gameState.retrogradeCollision = false;
+    gameState.pinCollision = false;
+    gameState.wallCollision = false;
   }
 
   function pointToSegmentDistanceSquared(point, start, end) {
@@ -736,7 +779,7 @@
   }
 
   function updatePathValidation(dt, linkage) {
-    const localTolerance = PATH_TOLERANCE_PIXELS / gameState.scaleFactor;
+    const localTolerance = getPathTolerance() / gameState.scaleFactor;
     const toleranceSquared = localTolerance * localTolerance;
     for (let index = 0; index < targetCheckpoints.length; index += 1) {
       if (gameState.checkpointHits[index]) continue;
@@ -791,10 +834,10 @@
 
     if (pinCollision) gameState.integrity -= 0.14 * dt;
     if (wallCollision) gameState.integrity -= 0.26 * dt;
-    if (gameState.offTrackError > PATH_TOLERANCE_PIXELS) {
+    if (gameState.offTrackError > getPathTolerance()) {
       if (gameState.level > 1) {
         const severity = clamp(
-          (gameState.offTrackError - PATH_TOLERANCE_PIXELS) / 60,
+          (gameState.offTrackError - getPathTolerance()) / 60,
           0,
           1
         );
@@ -805,7 +848,7 @@
     }
     gameState.integrity = clamp(gameState.integrity, 0, 1);
     if (
-      gameState.offTrackError <= PATH_TOLERANCE_PIXELS &&
+      gameState.offTrackError <= getPathTolerance() &&
       gameState.accuracySparkCooldown <= 0
     ) {
       spawnSparkBurst(linkage.x2, linkage.y2);
@@ -894,6 +937,29 @@
       ? `${formatTime(gameState.elapsedTime)} / ${formatTime(RUN_TIME_LIMIT)}`
       : formatTime(gameState.elapsedTime);
     drawText(timer, 927, 36, 12, "#e0d6c2", 500, "right");
+  }
+
+  function drawTutorialCallout() {
+    if (gameState.mode !== "playing" || gameState.level !== 1) return;
+
+    const messages = [
+      "ALIGN · W/S trims the secondary arm. Place the cyan nib on the dashed miniature path.",
+      `TRACE · Use A/D to steer; follow the miniature path and watch the wall trace move ×${gameState.scaleFactor.toFixed(1)}.`,
+      gameState.tidePhase === "ebb"
+        ? "TIDE SHIFT · EBB reverses soon. Counter-trim with W/S or briefly hold SPACE."
+        : "TIDE SHIFT · FLOOD is settling in. Counter-trim against the reversed drift.",
+      `PRACTICE · Keep tracing as EBB/FLOOD drift alternates. Clear Level 01 at ${LEVEL_1_COVERAGE_GOAL}% within ${LEVEL_1_PATH_TOLERANCE_PIXELS} px.`
+    ];
+    const accent = gameState.tutorialStep === 2 ? "#d9b477" : "#82c8c5";
+    roundedRect(38, 73, 884, 17, 8);
+    ctx.fillStyle = "rgba(7, 16, 23, 0.94)";
+    ctx.fill();
+    ctx.strokeStyle = "rgba(130, 200, 197, 0.3)";
+    ctx.stroke();
+    ctx.fillStyle = accent;
+    ctx.fillRect(49, 77, 2, 9);
+    drawText(`0${gameState.tutorialStep + 1} / 04`, 59, 81.5, 7, accent, 600);
+    drawText(messages[gameState.tutorialStep], 82, 81.5, 8, "#b5c2bf", 500);
   }
 
   function formatTime(time) {
@@ -1444,11 +1510,12 @@
     ctx.fillStyle = directionColor;
     ctx.fill();
 
-    drawText(`COVERAGE ${Math.round(gameState.coverage)}% / ${COVERAGE_WIN_THRESHOLD}%`, 365, 478, 8, "#82c8c5", 600);
+    const coverageGoal = getCoverageGoal();
+    drawText(`COVERAGE ${Math.round(gameState.coverage)}% / ${coverageGoal}%`, 365, 478, 8, "#82c8c5", 600);
     roundedRect(365, 490, 155, 3, 2);
     ctx.fillStyle = "rgba(116, 196, 203, 0.16)";
     ctx.fill();
-    roundedRect(365, 490, 155 * gameState.coverage / 100, 3, 2);
+    roundedRect(365, 490, 155 * clamp(gameState.coverage / coverageGoal, 0, 1), 3, 2);
     ctx.fillStyle = "#6fc9c8";
     ctx.fill();
 
@@ -1472,7 +1539,7 @@
     ctx.fillStyle = "rgba(201, 107, 86, 0.16)";
     ctx.fill();
     roundedRect(545, 490, 155 * clamp(gameState.offTrackError / MAX_OFFTRACK_ERROR, 0, 1), 3, 2);
-    ctx.fillStyle = gameState.offTrackError > PATH_TOLERANCE_PIXELS ? "#d97863" : "#9b9b69";
+    ctx.fillStyle = gameState.offTrackError > getPathTolerance() ? "#d97863" : "#9b9b69";
     ctx.fill();
 
     drawText(`INTEGRITY ${Math.round(gameState.integrity * 100)}%`, 725, 478, 8, "#d5bd88", 600);
@@ -1629,6 +1696,7 @@
   function render() {
     drawBackground();
     drawHeader();
+    drawTutorialCallout();
     ctx.save();
     if (gameState.screenShakeTime > 0) {
       const amount = gameState.screenShakeMagnitude *
