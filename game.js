@@ -29,6 +29,7 @@
   const LEVEL_1_DURATION = 45;
   const LEVEL_1_PATH_TOLERANCE_PIXELS = 20;
   const LEVEL_1_COVERAGE_GOAL = 65;
+  const LEVEL_2_LANE_COVERAGE_GOAL = 80;
   const COVERAGE_WIN_THRESHOLD = 90;
   const RUN_TIME_LIMIT = 90;
   const MAX_OFFTRACK_ERROR = 64;
@@ -60,6 +61,9 @@
     scaleFactor: 2.4,
     projectionOffset: { x: 0, y: 0 },
     coverage: 0,
+    laneCoverage: { A: 0, B: 0 },
+    laneCheckpointHits: { A: [], B: [] },
+    activeLane: "A",
     integrity: 1,
     offTrackError: 0,
     pinCollision: false,
@@ -110,6 +114,14 @@
     };
   });
   const targetCheckpoints = targetPath.filter((_, index) => index < 360 && index % 3 === 0);
+  const laneTargetPaths = {
+    A: targetPath.slice(0, 181),
+    B: targetPath.slice(180)
+  };
+  const laneCheckpoints = {
+    A: targetCheckpoints.slice(0, targetCheckpoints.length / 2),
+    B: targetCheckpoints.slice(targetCheckpoints.length / 2)
+  };
   const obstaclePins = [
     { x: -14, y: -9, radius: 4 },
     { x: 14, y: -9, radius: 4 },
@@ -144,6 +156,10 @@
     }
   ];
   gameState.checkpointHits = Array(targetCheckpoints.length).fill(false);
+  gameState.laneCheckpointHits = {
+    A: Array(laneCheckpoints.A.length).fill(false),
+    B: Array(laneCheckpoints.B.length).fill(false)
+  };
   gameState.pinContacts = Array(obstaclePins.length).fill(false);
   gameState.retrogradeAngles = getRetrogradeArmStates(0).map((planet) => planet.angle);
   gameState.retrogradeContacts = Array(retrogradePlanets.length).fill(false);
@@ -283,15 +299,22 @@
     mapMiniatureToProjection,
     setProjectionSettings,
     getValidationState: () => ({
+      level: gameState.level,
       coverage: gameState.coverage,
+      laneCoverage: { ...gameState.laneCoverage },
+      activeLane: gameState.activeLane,
       integrity: gameState.integrity,
       offTrackError: gameState.offTrackError,
       pinCollision: gameState.pinCollision,
       wallCollision: gameState.wallCollision,
       retrogradeCollision: gameState.retrogradeCollision,
       retrogradeSlip: gameState.retrogradeSlip,
-      coveredCheckpoints: gameState.coveredCheckpointCount,
-      totalCheckpoints: targetCheckpoints.length
+      coveredCheckpoints: gameState.level === 1
+        ? gameState.coveredCheckpointCount
+        : gameState.laneCheckpointHits[gameState.activeLane].filter(Boolean).length,
+      totalCheckpoints: gameState.level === 1
+        ? targetCheckpoints.length
+        : laneCheckpoints[gameState.activeLane].length
     }),
     getTideState: () => ({
       phase: gameState.tidePhase,
@@ -330,6 +353,10 @@
     gameState.secondaryAngle = Math.PI;
     gameState.secondaryAngularVelocity = 0;
     gameState.coverage = 0;
+    gameState.laneCoverage = { A: 0, B: 0 };
+    gameState.laneCheckpointHits.A.fill(false);
+    gameState.laneCheckpointHits.B.fill(false);
+    gameState.activeLane = "A";
     gameState.integrity = 1;
     gameState.offTrackError = 0;
     gameState.pinCollision = false;
@@ -365,6 +392,7 @@
     gameState.endReason = reason;
     gameState.finalStats = {
       coverage: gameState.coverage,
+      laneCoverage: { ...gameState.laneCoverage },
       elapsedTime: gameState.elapsedTime,
       collisions: gameState.collisionCount,
       integrity: gameState.integrity,
@@ -586,12 +614,18 @@
     } else if (
       gameState.level > 1 &&
       gameState.coverage >= COVERAGE_WIN_THRESHOLD &&
+      gameState.laneCoverage.A >= LEVEL_2_LANE_COVERAGE_GOAL &&
+      gameState.laneCoverage.B >= LEVEL_2_LANE_COVERAGE_GOAL &&
       gameState.offTrackError <= getPathTolerance() &&
       gameState.elapsedTime <= RUN_TIME_LIMIT
     ) {
       finishRun("win", "coverage");
     } else if (gameState.elapsedTime >= RUN_TIME_LIMIT) {
-      const reason = gameState.coverage < COVERAGE_WIN_THRESHOLD
+      const lanesIncomplete = gameState.level > 1 && (
+        gameState.laneCoverage.A < LEVEL_2_LANE_COVERAGE_GOAL ||
+        gameState.laneCoverage.B < LEVEL_2_LANE_COVERAGE_GOAL
+      );
+      const reason = gameState.coverage < COVERAGE_WIN_THRESHOLD || lanesIncomplete
         ? "coverage"
         : "accuracy";
       finishRun("lose", reason);
@@ -603,6 +637,14 @@
   function advanceToLevelTwo() {
     gameState.level = 2;
     gameState.levelTime = 0;
+    gameState.coverage = 0;
+    gameState.coveredCheckpointCount = 0;
+    gameState.checkpointHits.fill(false);
+    gameState.laneCoverage = { A: 0, B: 0 };
+    gameState.laneCheckpointHits.A.fill(false);
+    gameState.laneCheckpointHits.B.fill(false);
+    gameState.activeLane = "A";
+    tracePoints.length = 0;
     gameState.tidePhase = "ebb";
     gameState.tideProgress = 0;
     gameState.tideDuration = 5.25;
@@ -781,17 +823,32 @@
   function updatePathValidation(dt, linkage) {
     const localTolerance = getPathTolerance() / gameState.scaleFactor;
     const toleranceSquared = localTolerance * localTolerance;
-    for (let index = 0; index < targetCheckpoints.length; index += 1) {
-      if (gameState.checkpointHits[index]) continue;
-      const checkpoint = targetCheckpoints[index];
-      const deltaX = linkage.x2 - checkpoint.x;
-      const deltaY = linkage.y2 - checkpoint.y;
-      if (deltaX * deltaX + deltaY * deltaY <= toleranceSquared) {
-        gameState.checkpointHits[index] = true;
-        gameState.coveredCheckpointCount += 1;
+    if (gameState.level === 1) {
+      for (let index = 0; index < targetCheckpoints.length; index += 1) {
+        if (gameState.checkpointHits[index]) continue;
+        const checkpoint = targetCheckpoints[index];
+        const deltaX = linkage.x2 - checkpoint.x;
+        const deltaY = linkage.y2 - checkpoint.y;
+        if (deltaX * deltaX + deltaY * deltaY <= toleranceSquared) {
+          gameState.checkpointHits[index] = true;
+          gameState.coveredCheckpointCount += 1;
+        }
       }
+      gameState.coverage = (gameState.coveredCheckpointCount / targetCheckpoints.length) * 100;
+    } else {
+      const lane = gameState.activeLane;
+      const checkpoints = laneCheckpoints[lane];
+      const hits = gameState.laneCheckpointHits[lane];
+      for (let index = 0; index < checkpoints.length; index += 1) {
+        if (hits[index]) continue;
+        const checkpoint = checkpoints[index];
+        const deltaX = linkage.x2 - checkpoint.x;
+        const deltaY = linkage.y2 - checkpoint.y;
+        if (deltaX * deltaX + deltaY * deltaY <= toleranceSquared) hits[index] = true;
+      }
+      gameState.laneCoverage[lane] = (hits.filter(Boolean).length / checkpoints.length) * 100;
+      gameState.coverage = (gameState.laneCoverage.A + gameState.laneCoverage.B) / 2;
     }
-    gameState.coverage = (gameState.coveredCheckpointCount / targetCheckpoints.length) * 100;
     gameState.offTrackError = distanceToTargetPath(linkage.x2, linkage.y2) * gameState.scaleFactor;
 
     let pinCollision = false;
@@ -931,7 +988,9 @@
 
     const levelLabel = gameState.mode === "title"
       ? "LEVEL  —"
-      : gameState.level === 1 ? "LEVEL 01  ·  TUTORIAL" : "LEVEL 02  ·  HAZARDS";
+      : gameState.level === 1
+        ? "LEVEL 01  ·  TUTORIAL"
+        : `LEVEL 02  ·  ACTIVE LANE ${gameState.activeLane}`;
     drawText(levelLabel, 696, 36, 9, "#a9b2b4", 500);
     const timer = gameState.mode === "playing"
       ? `${formatTime(gameState.elapsedTime)} / ${formatTime(RUN_TIME_LIMIT)}`
@@ -982,7 +1041,9 @@
 
     drawText("MINIATURE BLUEPRINT", 52, 108, 11, "#d4c29a", 600);
     drawText(
-      gameState.level === 1 ? "TARGET PATH  /  MINIATURE SCALE 1:1" : "TARGET PATH  /  RETROGRADE PLANETS",
+      gameState.level === 1
+        ? "TARGET PATH  /  MINIATURE SCALE 1:1"
+        : "SPLIT TARGET  /  LANE A · LANE B",
       52,
       126,
       8,
@@ -993,7 +1054,7 @@
     drawText(
       gameState.level === 1
         ? `STYLUS OUTPUT  /  MINIATURE MOVEMENT × ${gameState.scaleFactor.toFixed(1)}`
-        : "SCALED STYLUS TRACE",
+        : "DUAL TARGET  /  BOTH LANES 80% · AVERAGE 90% TO WIN",
       365,
       126,
       8,
@@ -1024,6 +1085,65 @@
       ctx.stroke();
     }
     ctx.restore();
+  }
+
+  function drawTargetPaths(mapPoint, projected = false) {
+    if (gameState.level === 1) {
+      ctx.beginPath();
+      targetPath.forEach((point, index) => {
+        const mapped = mapPoint(point.x, point.y);
+        if (index === 0) ctx.moveTo(mapped.x, mapped.y);
+        else ctx.lineTo(mapped.x, mapped.y);
+      });
+      ctx.closePath();
+      ctx.setLineDash(projected ? [7, 6] : [3, 4]);
+      ctx.strokeStyle = projected
+        ? "rgba(231, 186, 105, 0.82)"
+        : "rgba(230, 190, 119, 0.76)";
+      ctx.lineWidth = projected ? 2 : 1.4;
+      ctx.stroke();
+      ctx.setLineDash([]);
+      return;
+    }
+
+    const lanes = gameState.activeLane === "A" ? ["B", "A"] : ["A", "B"];
+    for (const lane of lanes) {
+      const active = lane === gameState.activeLane;
+      const points = laneTargetPaths[lane];
+      ctx.beginPath();
+      points.forEach((point, index) => {
+        const mapped = mapPoint(point.x, point.y);
+        if (index === 0) ctx.moveTo(mapped.x, mapped.y);
+        else ctx.lineTo(mapped.x, mapped.y);
+      });
+      ctx.setLineDash(projected ? [7, 6] : [3, 4]);
+      ctx.strokeStyle = lane === "A"
+        ? `rgba(105, 221, 214, ${active ? 0.96 : 0.4})`
+        : `rgba(233, 183, 110, ${active ? 0.96 : 0.4})`;
+      ctx.lineWidth = projected
+        ? active ? 2.5 : 1.6
+        : active ? 1.8 : 1.1;
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+  }
+
+  function drawLaneLabels(mapPoint, scale) {
+    if (gameState.level === 1) return;
+    for (const lane of ["A", "B"]) {
+      const point = laneTargetPaths[lane][60];
+      const mapped = mapPoint(point.x, point.y);
+      const direction = lane === "A" ? 1 : -1;
+      drawText(
+        lane,
+        mapped.x + direction * 5 * scale,
+        mapped.y - 7 * scale,
+        8 * scale,
+        lane === "A" ? "#7ce0d7" : "#ecc17d",
+        700,
+        "center"
+      );
+    }
   }
 
   function drawOrbit() {
@@ -1063,17 +1183,8 @@
 
     drawTideTelegraphRings();
 
-    ctx.beginPath();
-    targetPath.forEach((point, index) => {
-      if (index === 0) ctx.moveTo(point.x, point.y);
-      else ctx.lineTo(point.x, point.y);
-    });
-    ctx.closePath();
-    ctx.setLineDash([3, 4]);
-    ctx.strokeStyle = "rgba(230, 190, 119, 0.76)";
-    ctx.lineWidth = 1.4;
-    ctx.stroke();
-    ctx.setLineDash([]);
+    drawTargetPaths((x, y) => ({ x, y }));
+    drawLaneLabels((x, y) => ({ x, y }), 1);
 
     if (!tutorialMode) {
       drawRetrogradeSystem((x, y) => ({ x, y }), 1, true);
@@ -1119,18 +1230,8 @@
     ctx.fillStyle = "rgba(18, 31, 37, 0.46)";
     ctx.fillRect(WALL_SURFACE.x, WALL_SURFACE.y, WALL_SURFACE.width, WALL_SURFACE.height);
 
-    ctx.beginPath();
-    targetPath.forEach((point, index) => {
-      const projected = mapMiniatureToProjection(point.x, point.y);
-      if (index === 0) ctx.moveTo(projected.x, projected.y);
-      else ctx.lineTo(projected.x, projected.y);
-    });
-    ctx.closePath();
-    ctx.setLineDash([7, 6]);
-    ctx.strokeStyle = "rgba(231, 186, 105, 0.82)";
-    ctx.lineWidth = 2;
-    ctx.stroke();
-    ctx.setLineDash([]);
+    drawTargetPaths(mapMiniatureToProjection, true);
+    drawLaneLabels(mapMiniatureToProjection, gameState.scaleFactor);
 
     drawProjectedTrace();
     if (gameState.level > 1) {
@@ -1510,14 +1611,57 @@
     ctx.fillStyle = directionColor;
     ctx.fill();
 
-    const coverageGoal = getCoverageGoal();
-    drawText(`COVERAGE ${Math.round(gameState.coverage)}% / ${coverageGoal}%`, 365, 478, 8, "#82c8c5", 600);
-    roundedRect(365, 490, 155, 3, 2);
-    ctx.fillStyle = "rgba(116, 196, 203, 0.16)";
-    ctx.fill();
-    roundedRect(365, 490, 155 * clamp(gameState.coverage / coverageGoal, 0, 1), 3, 2);
-    ctx.fillStyle = "#6fc9c8";
-    ctx.fill();
+    if (gameState.level === 1) {
+      const coverageGoal = getCoverageGoal();
+      drawText(`COVERAGE ${Math.round(gameState.coverage)}% / ${coverageGoal}%`, 365, 478, 8, "#82c8c5", 600);
+      roundedRect(365, 490, 155, 3, 2);
+      ctx.fillStyle = "rgba(116, 196, 203, 0.16)";
+      ctx.fill();
+      roundedRect(365, 490, 155 * clamp(gameState.coverage / coverageGoal, 0, 1), 3, 2);
+      ctx.fillStyle = "#6fc9c8";
+      ctx.fill();
+    } else {
+      drawText(
+        `AVG ${Math.round(gameState.coverage)}% / ${COVERAGE_WIN_THRESHOLD}%`,
+        365,
+        475,
+        7,
+        "#a9c9c5",
+        600
+      );
+      for (const [lane, x, color] of [
+        ["A", 365, "#79d9d4"],
+        ["B", 445, "#e6b56e"]
+      ]) {
+        const laneCoverage = gameState.laneCoverage[lane];
+        drawText(
+          `${gameState.activeLane === lane ? ">" : " "} ${lane} ${Math.round(laneCoverage)}%`,
+          x,
+          486,
+          7,
+          color,
+          600
+        );
+        roundedRect(x, 493, 70, 3, 2);
+        ctx.fillStyle = "rgba(159, 177, 170, 0.15)";
+        ctx.fill();
+        roundedRect(
+          x,
+          493,
+          70 * clamp(laneCoverage / 100, 0, 1),
+          3,
+          2
+        );
+        ctx.fillStyle = color;
+        ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(x + 70 * LEVEL_2_LANE_COVERAGE_GOAL / 100, 492);
+        ctx.lineTo(x + 70 * LEVEL_2_LANE_COVERAGE_GOAL / 100, 497);
+        ctx.strokeStyle = "rgba(238, 232, 211, 0.72)";
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
+    }
 
     const retrogradeImpact = gameState.retrogradeFlash > 0;
     const collisionImpact = gameState.collisionFlash > 0;
@@ -1562,7 +1706,7 @@
     drawText(
       gameState.level === 1
         ? `MINIATURE NIB MOVES 1×  ·  WALL OUTPUT MOVES ${gameState.scaleFactor.toFixed(1)}×  ·  GENTLE TIDE DRIFTS THE SECONDARY ARM`
-        : "TRACE TARGET  ·  AVOID RED PINS & RETROGRADE GEARS  ·  KEEP INSIDE WALL",
+        : "TAB / CLICK LANE READOUT TO SWITCH  ·  TRACE BOTH TARGETS  ·  AVOID PINS & PLANETARY GEARS",
       480,
       567,
       8,
@@ -1629,7 +1773,7 @@
       drawText(`Learn the 1:1 blueprint, ${gameState.scaleFactor.toFixed(1)}× wall projection, and gentle tide drift.`, WIDTH / 2, 298, 12, "#aab6b8", 400, "center");
     } else {
       const reasonLabels = {
-        coverage: "90% COVERAGE TARGET REACHED",
+        coverage: "COVERAGE TARGET NOT REACHED",
         integrity: "PANTOGRAPH INTEGRITY DEPLETED",
         stability: "TRACE STABILITY DEPLETED",
         error: "OFF-TRACK ERROR LIMIT REACHED",
@@ -1637,8 +1781,10 @@
         time: "TIME LIMIT EXPIRED",
         accuracy: "TRACE ERROR TOO HIGH AT TIME LIMIT"
       };
-      const reasonLabel = reasonLabels[gameState.endReason] || "RUN COMPLETE";
       const stats = gameState.finalStats;
+      const reasonLabel = gameState.endReason === "coverage" && stats.level > 1
+        ? gameState.mode === "win" ? "BOTH LANES COMPLETE" : "DUAL-LANE COVERAGE NOT REACHED"
+        : reasonLabels[gameState.endReason] || "RUN COMPLETE";
       drawText(reasonLabel, WIDTH / 2, 270, 11, isWin ? "#9de0cf" : "#e69a83", 600, "center");
       ctx.strokeStyle = "rgba(194, 163, 108, 0.2)";
       ctx.beginPath();
@@ -1655,15 +1801,10 @@
         drawText(column.label, column.x, 314, 8, "#849399", 600, "center");
         drawText(column.value, column.x, 337, 16, "#e4d8bf", 500, "center");
       }
-      drawText(
-        `INTEGRITY ${Math.round(clamp(stats.integrity, 0, 1) * 100)}%  ·  TRACE ERROR ${Math.round(stats.offTrackError)} PX`,
-        WIDTH / 2,
-        350,
-        8,
-        "#aab6b8",
-        500,
-        "center"
-      );
+      const detail = stats.level > 1
+        ? `LANE A ${Math.round(stats.laneCoverage.A)}%  ·  LANE B ${Math.round(stats.laneCoverage.B)}%  ·  INTEGRITY ${Math.round(clamp(stats.integrity, 0, 1) * 100)}%  ·  ERROR ${Math.round(stats.offTrackError)} PX`
+        : `INTEGRITY ${Math.round(clamp(stats.integrity, 0, 1) * 100)}%  ·  TRACE ERROR ${Math.round(stats.offTrackError)} PX`;
+      drawText(detail, WIDTH / 2, 350, 8, "#aab6b8", 500, "center");
     }
 
     roundedRect(START_BUTTON.x, START_BUTTON.y, START_BUTTON.width, START_BUTTON.height, 5);
@@ -1739,6 +1880,13 @@
       return;
     }
 
+    if (key === "tab") {
+      event.preventDefault();
+      if (gameState.level > 1 && !event.repeat) {
+        gameState.activeLane = gameState.activeLane === "A" ? "B" : "A";
+      }
+      return;
+    }
     if (key === "arrowleft" || key === "a") gameState.leftHeld = true;
     if (key === "arrowright" || key === "d") gameState.rightHeld = true;
     if (key === "arrowup" || key === "w") gameState.upHeld = true;
@@ -1780,6 +1928,14 @@
     const x = (event.clientX - bounds.left) * WIDTH / bounds.width;
     const y = (event.clientY - bounds.top) * HEIGHT / bounds.height;
     if (
+      gameState.mode === "playing" &&
+      gameState.level > 1 &&
+      x >= 360 && x <= 520 &&
+      y >= 470 && y <= 500
+    ) {
+      gameState.activeLane = x < 442 ? "A" : "B";
+      event.preventDefault();
+    } else if (
       gameState.mode !== "playing" &&
       x >= START_BUTTON.x && x <= START_BUTTON.x + START_BUTTON.width &&
       y >= START_BUTTON.y && y <= START_BUTTON.y + START_BUTTON.height
