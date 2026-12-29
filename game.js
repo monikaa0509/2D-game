@@ -37,6 +37,8 @@
   const MAX_OFFTRACK_ERROR = 64;
   const MAX_COLLISIONS = 4;
   const START_BUTTON = { x: 357, y: 359, width: 246, height: 49 };
+  const TITLE_LEVEL_ONE_BUTTON = { x: 276, y: 359, width: 195, height: 49 };
+  const TITLE_LEVEL_TWO_BUTTON = { x: 489, y: 359, width: 195, height: 49 };
   const TAU = Math.PI * 2;
 
   const gameState = {
@@ -343,9 +345,9 @@
     })
   });
 
-  function startGame() {
+  function startGame(level = 1) {
     gameState.mode = "playing";
-    gameState.level = 1;
+    gameState.level = level;
     gameState.elapsedTime = 0;
     gameState.endReason = null;
     gameState.finalStats = null;
@@ -353,8 +355,8 @@
     gameState.levelTime = 0;
     gameState.tidePhase = "ebb";
     gameState.tideProgress = 0;
-    gameState.tideDuration = TUTORIAL_TIDE_DURATION;
-    gameState.tideTimeRemaining = TUTORIAL_TIDE_DURATION;
+    gameState.tideDuration = level === 1 ? TUTORIAL_TIDE_DURATION : LEVEL_2_TIDE_DURATION;
+    gameState.tideTimeRemaining = gameState.tideDuration;
     gameState.tideWarning = false;
     gameState.retrogradeWarning = false;
     gameState.retrogradeWarningTime = 0;
@@ -376,16 +378,16 @@
     gameState.pinCollision = false;
     gameState.wallCollision = false;
     gameState.retrogradeCollision = false;
-    gameState.coveredCheckpointCount = 0;
-    gameState.checkpointHits.fill(false);
-    gameState.pinContacts.fill(false);
     gameState.retrogradeFlash = 0;
     gameState.retrogradeSlip = 0;
     gameState.collisionFlash = 0;
     gameState.screenShakeTime = 0;
-    gameState.screenShakeDuration = 0.24;
     gameState.screenShakeMagnitude = 0;
     gameState.hitStopRemaining = 0;
+    gameState.coveredCheckpointCount = 0;
+    gameState.checkpointHits.fill(false);
+    gameState.pinContacts.fill(false);
+    gameState.screenShakeDuration = 0.24;
     gameState.visualIntegrity = 1;
     gameState.accuracySparkCooldown = 0;
     gameState.sparkParticles.length = 0;
@@ -395,6 +397,7 @@
     gameState.retrogradeAngles = getRetrogradeArmStates(0).map((planet) => planet.angle);
     gameState.retrogradeContacts.fill(false);
     gameState.retrogradeCooldowns.fill(0);
+    gameState.pointerAngle = gameState.playerAngle;
     clearControls();
     tracePoints.length = 0;
     canvas.focus();
@@ -636,7 +639,7 @@
       gameState.coverage >= LEVEL_1_COVERAGE_GOAL &&
       gameState.offTrackError <= LEVEL_1_PATH_TOLERANCE_PIXELS
     ) {
-      advanceToLevelTwo();
+      finishRun("win", "coverage");
     } else if (
       gameState.level > 1 &&
       gameState.coverage >= COVERAGE_WIN_THRESHOLD &&
@@ -661,7 +664,10 @@
   }
 
   function advanceToLevelTwo() {
+    gameState.mode = "playing";
     gameState.level = 2;
+    gameState.endReason = null;
+    gameState.finalStats = null;
     gameState.levelTime = 0;
     gameState.coverage = 0;
     gameState.coveredCheckpointCount = 0;
@@ -683,6 +689,15 @@
     gameState.currentTorque = 0;
     gameState.secondaryAngularVelocity = 0;
     gameState.stability = clamp(gameState.stability + 0.16, 0, 1);
+    gameState.retrogradeFlash = 0;
+    gameState.retrogradeSlip = 0;
+    gameState.collisionFlash = 0;
+    gameState.screenShakeTime = 0;
+    gameState.screenShakeMagnitude = 0;
+    gameState.hitStopRemaining = 0;
+    gameState.sparkParticles.length = 0;
+    gameState.tutorialStep = 0;
+    gameState.tutorialStepStartedAt = 0;
     gameState.retrogradeAngles = getRetrogradeArmStates(gameState.levelTime)
       .map((planet) => planet.angle);
     gameState.retrogradeContacts.fill(false);
@@ -691,6 +706,7 @@
     gameState.retrogradeCollision = false;
     gameState.pinCollision = false;
     gameState.wallCollision = false;
+    clearControls();
   }
 
   function pointToSegmentDistanceSquared(point, start, end) {
@@ -1772,8 +1788,8 @@
     drawText("Q FINE  ·  E BOOST  ·  SPACE CLUTCH  ·  DRAG IN BLUEPRINT TO STEER", 480, 550, 8, "#9aabac", 500, "center");
     drawText(
       gameState.level === 1
-        ? `MINIATURE NIB MOVES 1×  ·  WALL OUTPUT MOVES ${gameState.scaleFactor.toFixed(1)}×  ·  GENTLE TIDE DRIFTS THE SECONDARY ARM`
-        : "TAB / CLICK LANE READOUT TO SWITCH  ·  TRACE BOTH TARGETS  ·  AVOID PINS & PLANETARY GEARS",
+        ? `R RESTART  ·  1/2 SWITCH LEVEL  ·  MINI NIB 1×  ·  WALL OUTPUT ${gameState.scaleFactor.toFixed(1)}×  ·  GENTLE TIDE`
+        : "R RESTART  ·  1/2 SWITCH LEVEL  ·  TAB / CLICK LANE  ·  TRACE BOTH  ·  AVOID PINS & GEARS",
       480,
       567,
       8,
@@ -1804,6 +1820,28 @@
     ctx.restore();
   }
 
+  function drawOverlayButton(button, label, fontSize = 11) {
+    roundedRect(button.x, button.y, button.width, button.height, 5);
+    ctx.fillStyle = "rgba(193, 160, 99, 0.15)";
+    ctx.fill();
+    ctx.strokeStyle = "rgba(213, 181, 123, 0.65)";
+    ctx.stroke();
+    drawText(
+      label,
+      button.x + button.width / 2,
+      button.y + button.height / 2,
+      fontSize,
+      "#e0c78f",
+      600,
+      "center"
+    );
+  }
+
+  function pointIsInsideButton(x, y, button) {
+    return x >= button.x && x <= button.x + button.width &&
+      y >= button.y && y <= button.y + button.height;
+  }
+
   function drawOverlay() {
     if (gameState.mode === "playing") return;
 
@@ -1823,7 +1861,10 @@
 
     const isTitle = gameState.mode === "title";
     const isWin = gameState.mode === "win";
-    const heading = isTitle ? "ORRERY" : isWin ? "TRACE COMPLETE" : "RUN ENDED";
+    const isLevelOneWin = isWin && gameState.finalStats.level === 1;
+    const heading = isTitle
+      ? "ORRERY"
+      : isLevelOneWin ? "LEVEL 1 COMPLETE" : isWin ? "TRACE COMPLETE" : "RUN ENDED";
     drawText(heading, WIDTH / 2, 193, isTitle ? 29 : 26, "#e3d5b6", 500, "center");
     drawText(
       isTitle ? "PANTOGRAPH" : `PANTOGRAPH  /  LEVEL 0${gameState.finalStats.level}`,
@@ -1836,8 +1877,8 @@
     );
 
     if (isTitle) {
-      drawText("Level 01 is a quiet tutorial room with no planetary hazards.", WIDTH / 2, 277, 12, "#aab6b8", 400, "center");
-      drawText(`Learn the 1:1 blueprint, ${gameState.scaleFactor.toFixed(1)}× wall projection, and gentle tide drift.`, WIDTH / 2, 298, 12, "#aab6b8", 400, "center");
+      drawText("Level 1 teaches the linkage; Level 2 starts the dual-lane hazard test.", WIDTH / 2, 277, 11, "#aab6b8", 400, "center");
+      drawText(`Learn the 1:1 blueprint, ${gameState.scaleFactor.toFixed(1)}× projection, and gentle tide drift.`, WIDTH / 2, 298, 11, "#aab6b8", 400, "center");
     } else {
       const reasonLabels = {
         coverage: "COVERAGE TARGET NOT REACHED",
@@ -1849,9 +1890,11 @@
         accuracy: "TRACE ERROR TOO HIGH AT TIME LIMIT"
       };
       const stats = gameState.finalStats;
-      const reasonLabel = gameState.endReason === "coverage" && stats.level > 1
-        ? gameState.mode === "win" ? "BOTH LANES COMPLETE" : "DUAL-LANE COVERAGE NOT REACHED"
-        : reasonLabels[gameState.endReason] || "RUN COMPLETE";
+      const reasonLabel = isWin
+        ? stats.level === 1 ? "TUTORIAL TARGET COMPLETE" : "BOTH LANES COMPLETE"
+        : gameState.endReason === "coverage" && stats.level > 1
+          ? "DUAL-LANE COVERAGE NOT REACHED"
+          : reasonLabels[gameState.endReason] || "RUN COMPLETE";
       drawText(reasonLabel, WIDTH / 2, 270, 11, isWin ? "#9de0cf" : "#e69a83", 600, "center");
       ctx.strokeStyle = "rgba(194, 163, 108, 0.2)";
       ctx.beginPath();
@@ -1874,24 +1917,21 @@
       drawText(detail, WIDTH / 2, 350, 8, "#aab6b8", 500, "center");
     }
 
-    roundedRect(START_BUTTON.x, START_BUTTON.y, START_BUTTON.width, START_BUTTON.height, 5);
-    ctx.fillStyle = "rgba(193, 160, 99, 0.15)";
-    ctx.fill();
-    ctx.strokeStyle = "rgba(213, 181, 123, 0.65)";
-    ctx.stroke();
-    drawText(
-      isTitle ? "ENGAGE INSTRUMENT" : "RESTART RUN",
-      WIDTH / 2,
-      START_BUTTON.y + START_BUTTON.height / 2,
-      11,
-      "#e0c78f",
-      600,
-      "center"
-    );
+    if (isTitle) {
+      drawOverlayButton(TITLE_LEVEL_ONE_BUTTON, "LEVEL 1 · TUTORIAL", 9);
+      drawOverlayButton(TITLE_LEVEL_TWO_BUTTON, "TEST LEVEL 2", 9);
+    } else {
+      const buttonLabel = isLevelOneWin
+        ? "NEXT LEVEL: LEVEL 2"
+        : `RESTART LEVEL ${gameState.level}`;
+      drawOverlayButton(START_BUTTON, buttonLabel);
+    }
     drawText(
       isTitle
-        ? "A / D STEER  ·  W / S TRIM  ·  Q / E FINE / BOOST  ·  SPACE CLUTCH"
-        : "PRESS R, ENTER, OR CLICK TO RESTART",
+        ? "PRESS 1 OR 2 TO SELECT A LEVEL  ·  A / D STEER  ·  W / S TRIM"
+        : isLevelOneWin
+          ? "PRESS N OR 2 TO CONTINUE  ·  R RESTARTS LEVEL 1  ·  1 RETESTS LEVEL 1"
+          : `PRESS R TO RESTART LEVEL ${gameState.level}  ·  PRESS 1/2 TO SWITCH LEVELS`,
       WIDTH / 2,
       433,
       8,
@@ -1936,14 +1976,36 @@
   }
 
   function activate() {
-    if (gameState.mode !== "playing") startGame();
+    if (gameState.mode === "win" && gameState.level === 1) {
+      advanceToLevelTwo();
+    } else if (gameState.mode !== "playing") {
+      startGame(gameState.level);
+    }
   }
 
   canvas.addEventListener("keydown", (event) => {
     const key = event.key.toLowerCase();
     if (key.startsWith("arrow") || key === " ") event.preventDefault();
+    if (key === "2" && gameState.mode === "win" && gameState.level === 1) {
+      if (!event.repeat) advanceToLevelTwo();
+      return;
+    }
+    if (key === "1" || key === "2") {
+      if (!event.repeat) startGame(Number(key));
+      return;
+    }
+    if (key === "r") {
+      if (!event.repeat) startGame(gameState.level);
+      return;
+    }
     if (gameState.mode !== "playing") {
-      if (key === "enter" || key === " " || key === "r") activate();
+      if (
+        key === "enter" ||
+        key === " " ||
+        (key === "n" && gameState.mode === "win" && gameState.level === 1)
+      ) {
+        activate();
+      }
       return;
     }
 
@@ -2003,9 +2065,16 @@
       gameState.activeLane = x < 442 ? "A" : "B";
       event.preventDefault();
     } else if (
-      gameState.mode !== "playing" &&
-      x >= START_BUTTON.x && x <= START_BUTTON.x + START_BUTTON.width &&
-      y >= START_BUTTON.y && y <= START_BUTTON.y + START_BUTTON.height
+      gameState.mode === "title" &&
+      pointIsInsideButton(x, y, TITLE_LEVEL_TWO_BUTTON)
+    ) {
+      startGame(2);
+    } else if (
+      (gameState.mode === "title" &&
+        pointIsInsideButton(x, y, TITLE_LEVEL_ONE_BUTTON)) ||
+      (gameState.mode !== "playing" &&
+        gameState.mode !== "title" &&
+        pointIsInsideButton(x, y, START_BUTTON))
     ) {
       activate();
     } else if (
