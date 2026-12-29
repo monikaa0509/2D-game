@@ -1264,6 +1264,23 @@
     ctx.fillText(text, x, y);
   }
 
+  function drawNumericText(text, x, y, size, color, weight = 400, align = "left") {
+    ctx.font = `${weight} ${size}px "Consolas", "Courier New", monospace`;
+    ctx.fillStyle = color;
+    ctx.textAlign = align;
+    ctx.textBaseline = "middle";
+    ctx.fillText(text, x, y);
+  }
+
+  function drawHudPanel(x, y, width, height, borderColor = "rgba(196, 163, 105, 0.4)") {
+    roundedRect(x, y, width, height, 5);
+    ctx.fillStyle = "rgba(5, 12, 19, 0.78)";
+    ctx.fill();
+    ctx.strokeStyle = borderColor;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  }
+
   function drawBackground() {
     const gradient = ctx.createLinearGradient(0, 0, 0, HEIGHT);
     gradient.addColorStop(0, "#0b1723");
@@ -1291,9 +1308,9 @@
   }
 
   function drawHeader() {
-    ctx.fillStyle = "rgba(5, 11, 18, 0.72)";
+    ctx.fillStyle = "rgba(5, 11, 18, 0.8)";
     ctx.fillRect(0, 0, WIDTH, 70);
-    ctx.strokeStyle = "rgba(196, 163, 105, 0.32)";
+    ctx.strokeStyle = "rgba(196, 163, 105, 0.48)";
     ctx.beginPath();
     ctx.moveTo(24, 69.5);
     ctx.lineTo(WIDTH - 24, 69.5);
@@ -1305,11 +1322,10 @@
     drawText("TIDAL ALIGNMENT INSTRUMENT", 45, 49, 9, "#71818b", 500);
     if (gameState.mode === "title") return;
 
-    roundedRect(253, 13, 105, 44, 6);
-    ctx.fillStyle = "rgba(190, 157, 99, 0.1)";
-    ctx.fill();
-    ctx.strokeStyle = "rgba(190, 157, 99, 0.33)";
-    ctx.stroke();
+    drawHudPanel(253, 13, 105, 44, "rgba(214, 180, 119, 0.55)");
+    drawHudPanel(369, 8, 157, 55, "rgba(118, 208, 202, 0.4)");
+    drawHudPanel(532, 8, 284, 55, "rgba(214, 185, 121, 0.4)");
+    drawHudPanel(832, 8, 100, 55, "rgba(214, 180, 119, 0.4)");
     drawText(
       gameState.mode === "title"
         ? "LEVEL SELECT"
@@ -1339,7 +1355,7 @@
     const tideDirection = gameState.tidePhase === "ebb" ? "EBB → FLOOD" : "FLOOD → EBB";
     drawText("TIDE CURRENT", 378, 17, 8, "#829498", 600);
     drawText(tideDirection, 378, 32, 9, tideColor, 700);
-    drawText(`${gameState.tideTimeRemaining.toFixed(1)}s`, 515, 32, 10, tideColor, 700, "right");
+    drawNumericText(`${gameState.tideTimeRemaining.toFixed(1)}s`, 515, 32, 10, tideColor, 700, "right");
     roundedRect(378, 43, 137, 4, 2);
     ctx.fillStyle = "rgba(159, 177, 170, 0.16)";
     ctx.fill();
@@ -1352,7 +1368,7 @@
     );
     ctx.fillStyle = tideColor;
     ctx.fill();
-    drawText(
+    drawNumericText(
       `${gameState.level === 1 ? "DRIFT" : "FORCE"} ${Math.round(gameState.currentStrength * 100)}%`,
       378,
       57,
@@ -1387,7 +1403,11 @@
     ctx.lineWidth = 1;
     ctx.stroke();
     drawText("RETROGRADE", 555, 19, 8, "#829498", 600);
-    drawText(retrogradeStatus, 555, 36, 9, retrogradeColor, 700);
+    if (gameState.retrogradeWarning) {
+      drawNumericText(retrogradeStatus, 555, 36, 9, retrogradeColor, 700);
+    } else {
+      drawText(retrogradeStatus, 555, 36, 9, retrogradeColor, 700);
+    }
     drawText(
       gameState.level === 1
         ? "NO PLANETARY COLLISION HAZARDS"
@@ -1402,7 +1422,7 @@
     );
 
     drawText("RUN TIME", 918, 18, 7, "#829498", 600, "right");
-    drawText(formatTime(gameState.elapsedTime), 918, 37, 15, "#e6d8bb", 600, "right");
+    drawNumericText(formatTime(gameState.elapsedTime), 918, 37, 15, "#e6d8bb", 600, "right");
     drawText(`OF ${formatTime(CONFIG.runTimeLimit)}`, 918, 53, 7, "#99a8a6", 500, "right");
   }
 
@@ -2049,12 +2069,10 @@
   function drawSideReadouts() {
     if (gameState.mode === "title") return;
 
-    roundedRect(28, 509, 904, 42, 6);
-    ctx.fillStyle = "rgba(5, 12, 19, 0.88)";
-    ctx.fill();
-    ctx.strokeStyle = "rgba(190, 157, 99, 0.22)";
-    ctx.lineWidth = 1;
-    ctx.stroke();
+    drawHudPanel(28, 509, 904, 42, "rgba(196, 163, 105, 0.48)");
+    drawHudPanel(35, 514, 308, 32, "rgba(116, 196, 203, 0.35)");
+    drawHudPanel(358, 514, 242, 32, "rgba(207, 174, 116, 0.35)");
+    drawHudPanel(616, 514, 308, 32, "rgba(201, 107, 86, 0.35)");
     ctx.beginPath();
     ctx.moveTo(350, 516);
     ctx.lineTo(350, 544);
@@ -2066,22 +2084,28 @@
     drawText("COVERAGE", 45, 519, 9, "#a8c9c5", 700);
     if (gameState.level === 1) {
       const coverageGoal = getCoverageGoal();
-      drawText(`${Math.round(gameState.coverage)}%  /  ${coverageGoal}% GOAL`, 330, 519, 9, "#d8e0cf", 600, "right");
+      drawNumericText(`${Math.round(gameState.coverage)}%  /  ${coverageGoal}% GOAL`, 330, 519, 9, "#d8e0cf", 600, "right");
       roundedRect(45, 535, 285, 5, 2);
       ctx.fillStyle = "rgba(116, 196, 203, 0.16)";
       ctx.fill();
+      ctx.strokeStyle = "rgba(116, 196, 203, 0.42)";
+      ctx.lineWidth = 0.8;
+      ctx.stroke();
       roundedRect(45, 535, 285 * clamp(gameState.coverage / coverageGoal, 0, 1), 5, 2);
       ctx.fillStyle = "#6fc9c8";
       ctx.fill();
     } else {
-      drawText(`AVG ${Math.round(gameState.coverage)}%  /  ${CONFIG.level2.coverageGoal}% GOAL`, 330, 519, 9, "#d8e0cf", 600, "right");
+      drawNumericText(`AVG ${Math.round(gameState.coverage)}%  /  ${CONFIG.level2.coverageGoal}% GOAL`, 330, 519, 9, "#d8e0cf", 600, "right");
       for (const [lane, x, color] of [["A", 45, "#79d9d4"], ["B", 193, "#e6b56e"]]) {
         const laneCoverage = gameState.laneCoverage[lane];
         const lanePrefix = gameState.activeLane === lane ? "ACTIVE " : "";
-        drawText(`${lanePrefix}${lane} ${Math.round(laneCoverage)}%`, x, 530, 8, color, 600);
+        drawNumericText(`${lanePrefix}${lane} ${Math.round(laneCoverage)}%`, x, 530, 8, color, 600);
         roundedRect(x, 538, 137, 3, 2);
         ctx.fillStyle = "rgba(159, 177, 170, 0.15)";
         ctx.fill();
+        ctx.strokeStyle = "rgba(159, 177, 170, 0.4)";
+        ctx.lineWidth = 0.7;
+        ctx.stroke();
         roundedRect(x, 538, 137 * clamp(laneCoverage / 100, 0, 1), 3, 2);
         ctx.fillStyle = color;
         ctx.fill();
@@ -2096,10 +2120,13 @@
 
     const integrityColor = gameState.integrity < 0.3 ? "#ed786b" : "#d5bd88";
     drawText("INTEGRITY", 370, 519, 9, integrityColor, 700);
-    drawText(`${Math.round(gameState.integrity * 100)}%`, 590, 519, 10, integrityColor, 700, "right");
+    drawNumericText(`${Math.round(gameState.integrity * 100)}%`, 590, 519, 10, integrityColor, 700, "right");
     roundedRect(370, 535, 220, 5, 2);
     ctx.fillStyle = "rgba(207, 174, 116, 0.16)";
     ctx.fill();
+    ctx.strokeStyle = "rgba(207, 174, 116, 0.42)";
+    ctx.lineWidth = 0.8;
+    ctx.stroke();
     roundedRect(
       370,
       535,
@@ -2113,10 +2140,13 @@
     const errorLimit = CONFIG.hazards.maxOffTrackError;
     const errorColor = gameState.offTrackError > getPathTolerance() ? "#ed8c72" : "#c98b70";
     drawText("TRACE ERROR", 625, 519, 9, errorColor, 700);
-    drawText(`${Math.round(gameState.offTrackError)} PX`, 917, 519, 10, errorColor, 700, "right");
+    drawNumericText(`${Math.round(gameState.offTrackError)} PX`, 917, 519, 10, errorColor, 700, "right");
     roundedRect(625, 535, 292, 5, 2);
     ctx.fillStyle = "rgba(201, 107, 86, 0.16)";
     ctx.fill();
+    ctx.strokeStyle = "rgba(201, 107, 86, 0.42)";
+    ctx.lineWidth = 0.8;
+    ctx.stroke();
     roundedRect(625, 535, 292 * clamp(gameState.offTrackError / errorLimit, 0, 1), 5, 2);
     ctx.fillStyle = errorColor;
     ctx.fill();
@@ -2166,12 +2196,9 @@
     const hintColor = gameState.collisionFlash > 0
       ? "#ff9a7d"
       : gameState.tideWarning || gameState.retrogradeWarning ? "#f0bd7e" : "#9de0cf";
-    roundedRect(658, 556, 262, 24, 6);
-    ctx.fillStyle = "rgba(5, 12, 19, 0.84)";
-    ctx.fill();
-    ctx.strokeStyle = "rgba(190, 157, 99, 0.24)";
-    ctx.lineWidth = 1;
-    ctx.stroke();
+    drawHudPanel(658, 556, 262, 24, `${hintColor}88`);
+    ctx.fillStyle = hintColor;
+    ctx.fillRect(668, 563, 2, 10);
     drawText(getActiveControlHint(), 789, 568, 8, hintColor, 600, "center");
   }
 
