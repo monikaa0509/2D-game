@@ -839,7 +839,7 @@
         : "accuracy";
       finishRun("lose", reason);
     } else if (gameState.level === 1 && gameState.levelTime >= CONFIG.level1.duration) {
-      advanceToLevelTwo();
+      finishRun("lose", "time");
     }
   }
 
@@ -2337,6 +2337,7 @@
         stability: "TRACE STABILITY DEPLETED",
         error: "OFF-TRACK ERROR LIMIT REACHED",
         hazards: "CRITICAL COLLISION LIMIT EXCEEDED",
+        time: "TUTORIAL TIME LIMIT EXPIRED",
         accuracy: "TRACE ERROR TOO HIGH AT TIME LIMIT"
       };
       const stats = gameState.finalStats;
