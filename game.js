@@ -50,6 +50,12 @@
     offTrackError: 0,
     pinCollision: false,
     wallCollision: false,
+    retrogradeCollision: false,
+    retrogradeFlash: 0,
+    retrogradeSlip: 0,
+    retrogradeAngles: [],
+    retrogradeContacts: [],
+    retrogradeCooldowns: [],
     coveredCheckpointCount: 0,
     checkpointHits: [],
     pinContacts: [],
@@ -85,8 +91,39 @@
     { x: 14, y: -9, radius: 4 },
     { x: 0, y: 15, radius: 4 }
   ];
+  const retrogradePlanets = [
+    {
+      anchor: { x: -30, y: -20 },
+      armLength: 23,
+      baseAngle: 0.25,
+      sweepAngle: 2.35,
+      phaseOffset: 0,
+      forwardDuration: 3.6,
+      forwardDwell: 1,
+      retrogradeDuration: 3.6,
+      retrogradeDwell: 1.8,
+      pivotRadius: 3.2,
+      gearRadius: 4.8
+    },
+    {
+      anchor: { x: 30, y: 17 },
+      armLength: 21,
+      baseAngle: 2.7,
+      sweepAngle: -2.2,
+      phaseOffset: 4.4,
+      forwardDuration: 3.4,
+      forwardDwell: 1,
+      retrogradeDuration: 3.4,
+      retrogradeDwell: 2.2,
+      pivotRadius: 3.2,
+      gearRadius: 4.8
+    }
+  ];
   gameState.checkpointHits = Array(targetCheckpoints.length).fill(false);
   gameState.pinContacts = Array(obstaclePins.length).fill(false);
+  gameState.retrogradeAngles = getRetrogradeArmStates(0).map((planet) => planet.angle);
+  gameState.retrogradeContacts = Array(retrogradePlanets.length).fill(false);
+  gameState.retrogradeCooldowns = Array(retrogradePlanets.length).fill(0);
 
   const stars = Array.from({ length: 54 }, (_, index) => {
     const x = (index * 173 + 71) % WIDTH;
@@ -102,6 +139,56 @@
   function approachAngle(current, target, maximumStep) {
     const difference = angleDifference(current, target);
     return current + clamp(difference, -maximumStep, maximumStep);
+  }
+
+  function getRetrogradeArmStates(time) {
+    return retrogradePlanets.map((planet) => {
+      const period = planet.forwardDuration + planet.forwardDwell +
+        planet.retrogradeDuration + planet.retrogradeDwell;
+      const cycleTime = (time + planet.phaseOffset) % period;
+      let angle;
+      let phase;
+      let progress;
+      let motionDirection;
+
+      if (cycleTime < planet.forwardDuration) {
+        phase = "forward";
+        progress = cycleTime / planet.forwardDuration;
+        const eased = progress * progress * (3 - 2 * progress);
+        angle = planet.baseAngle + planet.sweepAngle * eased;
+        motionDirection = Math.sign(planet.sweepAngle);
+      } else if (cycleTime < planet.forwardDuration + planet.forwardDwell) {
+        phase = "dwell";
+        progress = (cycleTime - planet.forwardDuration) / planet.forwardDwell;
+        angle = planet.baseAngle + planet.sweepAngle;
+        motionDirection = 0;
+      } else if (cycleTime < planet.forwardDuration + planet.forwardDwell + planet.retrogradeDuration) {
+        phase = "retrograde";
+        progress = (cycleTime - planet.forwardDuration - planet.forwardDwell) / planet.retrogradeDuration;
+        const eased = progress * progress * (3 - 2 * progress);
+        angle = planet.baseAngle + planet.sweepAngle * (1 - eased);
+        motionDirection = -Math.sign(planet.sweepAngle);
+      } else {
+        phase = "dwell";
+        progress = (
+          cycleTime - planet.forwardDuration - planet.forwardDwell - planet.retrogradeDuration
+        ) / planet.retrogradeDwell;
+        angle = planet.baseAngle;
+        motionDirection = 0;
+      }
+
+      return {
+        ...planet,
+        angle,
+        phase,
+        progress,
+        motionDirection,
+        tip: {
+          x: planet.anchor.x + Math.cos(angle) * planet.armLength,
+          y: planet.anchor.y + Math.sin(angle) * planet.armLength
+        }
+      };
+    });
   }
 
   function computeLinkageJointPositions({
@@ -166,6 +253,8 @@
       offTrackError: gameState.offTrackError,
       pinCollision: gameState.pinCollision,
       wallCollision: gameState.wallCollision,
+      retrogradeCollision: gameState.retrogradeCollision,
+      retrogradeSlip: gameState.retrogradeSlip,
       coveredCheckpoints: gameState.coveredCheckpointCount,
       totalCheckpoints: targetCheckpoints.length
     }),
@@ -207,9 +296,15 @@
     gameState.offTrackError = 0;
     gameState.pinCollision = false;
     gameState.wallCollision = false;
+    gameState.retrogradeCollision = false;
     gameState.coveredCheckpointCount = 0;
     gameState.checkpointHits.fill(false);
     gameState.pinContacts.fill(false);
+    gameState.retrogradeFlash = 0;
+    gameState.retrogradeSlip = 0;
+    gameState.retrogradeAngles = getRetrogradeArmStates(0).map((planet) => planet.angle);
+    gameState.retrogradeContacts.fill(false);
+    gameState.retrogradeCooldowns.fill(0);
     clearControls();
     tracePoints.length = 0;
     canvas.focus();
@@ -233,6 +328,14 @@
       gameState.secondaryAngle += 0.22 * dt;
       return;
     }
+
+    const previousPlayerAngle = gameState.playerAngle;
+    const previousSecondaryAngle = gameState.secondaryAngle;
+    gameState.retrogradeFlash = Math.max(0, gameState.retrogradeFlash - dt);
+    gameState.retrogradeSlip = Math.max(0, gameState.retrogradeSlip - dt);
+    gameState.retrogradeCooldowns = gameState.retrogradeCooldowns.map(
+      (cooldown) => Math.max(0, cooldown - dt)
+    );
 
     gameState.elapsedTime += dt;
     gameState.levelTime += dt;
@@ -260,7 +363,8 @@
     const direction = gameState.currentDirection;
     const targetSpeed = gameState.level === 1 ? 0.56 : 0.72;
     const playerSpeed = gameState.level === 1 ? 2.6 : 3;
-    const precisionMultiplier = gameState.fineHeld ? 0.32 : gameState.boostHeld ? 1.9 : 1;
+    const slipMultiplier = gameState.retrogradeSlip > 0 ? 0.38 : 1;
+    const precisionMultiplier = (gameState.fineHeld ? 0.32 : gameState.boostHeld ? 1.9 : 1) * slipMultiplier;
     if (!gameState.clutchHeld) {
       gameState.targetAngle += direction * targetSpeed * dt;
       gameState.secondaryAngularVelocity += (
@@ -290,6 +394,14 @@
     if (secondaryInput !== 0) {
       gameState.secondaryAngle += secondaryInput * 2 * precisionMultiplier * dt;
     }
+
+    const retrogradeArms = getRetrogradeArmStates(gameState.elapsedTime);
+    updateRetrogradeCollisions(
+      previousPlayerAngle,
+      previousSecondaryAngle,
+      getPlayerLinkagePositions(0, 0),
+      retrogradeArms
+    );
 
     const error = Math.abs(angleDifference(gameState.playerAngle, gameState.targetAngle));
     const tolerance = gameState.level === 1 ? 0.22 : 0.17;
@@ -327,6 +439,136 @@
         gameState.mode = "win";
       }
     }
+  }
+
+  function pointToSegmentDistanceSquared(point, start, end) {
+    const segmentX = end.x - start.x;
+    const segmentY = end.y - start.y;
+    const lengthSquared = segmentX * segmentX + segmentY * segmentY;
+    const projection = lengthSquared === 0
+      ? 0
+      : clamp(((point.x - start.x) * segmentX + (point.y - start.y) * segmentY) / lengthSquared, 0, 1);
+    const nearestX = start.x + segmentX * projection;
+    const nearestY = start.y + segmentY * projection;
+    const deltaX = point.x - nearestX;
+    const deltaY = point.y - nearestY;
+    return deltaX * deltaX + deltaY * deltaY;
+  }
+
+  function orientation(a, b, c) {
+    return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+  }
+
+  function segmentsIntersect(a, b, c, d) {
+    const abC = orientation(a, b, c);
+    const abD = orientation(a, b, d);
+    const cdA = orientation(c, d, a);
+    const cdB = orientation(c, d, b);
+    const epsilon = 1e-9;
+    if (((abC > epsilon && abD < -epsilon) || (abC < -epsilon && abD > epsilon)) &&
+        ((cdA > epsilon && cdB < -epsilon) || (cdA < -epsilon && cdB > epsilon))) {
+      return true;
+    }
+    return (
+      Math.abs(abC) <= epsilon && pointToSegmentDistanceSquared(c, a, b) <= epsilon ||
+      Math.abs(abD) <= epsilon && pointToSegmentDistanceSquared(d, a, b) <= epsilon ||
+      Math.abs(cdA) <= epsilon && pointToSegmentDistanceSquared(a, c, d) <= epsilon ||
+      Math.abs(cdB) <= epsilon && pointToSegmentDistanceSquared(b, c, d) <= epsilon
+    );
+  }
+
+  function segmentsWithinDistance(a, b, c, d, distance) {
+    if (segmentsIntersect(a, b, c, d)) return true;
+    const distanceSquared = distance * distance;
+    return Math.min(
+      pointToSegmentDistanceSquared(a, c, d),
+      pointToSegmentDistanceSquared(b, c, d),
+      pointToSegmentDistanceSquared(c, a, b),
+      pointToSegmentDistanceSquared(d, a, b)
+    ) <= distanceSquared;
+  }
+
+  function updateRetrogradeCollisions(previousPlayerAngle, previousSecondaryAngle, linkage, planets) {
+    let anyContact = false;
+
+    for (let index = 0; index < planets.length; index += 1) {
+      const planet = planets[index];
+      const previousAngle = gameState.retrogradeAngles[index] ?? planet.angle;
+      const angleDelta = planet.angle - previousAngle;
+      const playerAngleDelta = angleDifference(previousPlayerAngle, gameState.playerAngle);
+      const secondaryAngleDelta = angleDifference(previousSecondaryAngle, gameState.secondaryAngle);
+      const samples = Math.max(
+        2,
+        Math.ceil(Math.max(
+          Math.abs(angleDelta),
+          Math.abs(playerAngleDelta),
+          Math.abs(secondaryAngleDelta)
+        ) / 0.04)
+      );
+      let contact = false;
+
+      // Check intermediate poses of both mechanisms so fast sweeps cannot tunnel through a link.
+      for (let sample = 0; sample <= samples && !contact; sample += 1) {
+        const progress = sample / samples;
+        const playerAtSample = computeLinkageJointPositions({
+          originX: 0,
+          originY: 0,
+          primaryAngle: previousPlayerAngle + playerAngleDelta * progress,
+          secondaryRelativeAngle: previousSecondaryAngle + secondaryAngleDelta * progress,
+          primaryLength: PRIMARY_ARM_LENGTH,
+          secondaryLength: SECONDARY_ARM_LENGTH
+        });
+        const playerSegments = [
+          [{ x: 0, y: 0 }, { x: playerAtSample.x1, y: playerAtSample.y1 }],
+          [{ x: playerAtSample.x1, y: playerAtSample.y1 }, { x: playerAtSample.x2, y: playerAtSample.y2 }]
+        ];
+        const angle = previousAngle + angleDelta * progress;
+        const tip = {
+          x: planet.anchor.x + Math.cos(angle) * planet.armLength,
+          y: planet.anchor.y + Math.sin(angle) * planet.armLength
+        };
+        for (const [start, end] of playerSegments) {
+          const pivotReach = planet.pivotRadius + 3.5;
+          const gearReach = planet.gearRadius + 3.5;
+          if (
+            pointToSegmentDistanceSquared(planet.anchor, start, end) <= pivotReach * pivotReach ||
+            pointToSegmentDistanceSquared(tip, start, end) <= gearReach * gearReach ||
+            segmentsWithinDistance(start, end, planet.anchor, tip, 4.5)
+          ) {
+            contact = true;
+            break;
+          }
+        }
+      }
+
+      if (contact && !gameState.retrogradeContacts[index] && gameState.retrogradeCooldowns[index] <= 0) {
+        const armX = planet.tip.x - planet.anchor.x;
+        const armY = planet.tip.y - planet.anchor.y;
+        const nibX = linkage.x2 - planet.anchor.x;
+        const nibY = linkage.y2 - planet.anchor.y;
+        const cross = armX * nibY - armY * nibX;
+        const impulseDirection = Math.sign(cross) || (index === 0 ? 1 : -1);
+        gameState.integrity -= 0.18;
+        gameState.stability -= 0.08;
+        gameState.playerAngle += impulseDirection * 0.16;
+        gameState.secondaryAngle -= impulseDirection * 0.24;
+        gameState.secondaryAngularVelocity = clamp(
+          gameState.secondaryAngularVelocity + impulseDirection * 0.55,
+          -MAX_TIDE_DRIFT,
+          MAX_TIDE_DRIFT
+        );
+        gameState.retrogradeSlip = 0.72;
+        gameState.retrogradeFlash = 0.62;
+        gameState.retrogradeCooldowns[index] = 0.85;
+      }
+
+      gameState.retrogradeContacts[index] = contact;
+      gameState.retrogradeAngles[index] = planet.angle;
+      anyContact = anyContact || contact;
+    }
+
+    gameState.retrogradeCollision = anyContact;
+    gameState.stability = clamp(gameState.stability, 0, 1);
   }
 
   function distanceToTargetPath(x, y) {
@@ -459,7 +701,11 @@
     drawText("TIDAL ALIGNMENT INSTRUMENT", 45, 49, 9, "#71818b", 500);
 
     const status = gameState.mode === "playing"
-      ? gameState.clutchHeld
+      ? gameState.retrogradeFlash > 0
+        ? "PLANET STRIKE"
+        : gameState.retrogradeSlip > 0
+          ? "SLIP"
+          : gameState.clutchHeld
         ? "CLUTCH HOLD"
         : gameState.fineHeld
           ? "FINE CONTROL"
@@ -497,7 +743,7 @@
     }
 
     drawText("MINIATURE BLUEPRINT", 52, 108, 11, "#d4c29a", 600);
-    drawText("REFERENCE PATH  /  LIVE LINKAGE", 52, 126, 8, "#728c91", 500);
+    drawText("TARGET PATH  /  RETROGRADE PLANETS", 52, 126, 8, "#728c91", 500);
     drawText("GIANT WALL", 365, 108, 11, "#d4c29a", 600);
     drawText("SCALED STYLUS TRACE", 365, 126, 8, "#728c91", 500);
     drawText(`${gameState.scaleFactor.toFixed(1)}×`, 895, 108, 13, "#d9b977", 600, "right");
@@ -569,6 +815,7 @@
     ctx.stroke();
     ctx.setLineDash([]);
 
+    drawRetrogradeSystem((x, y) => ({ x, y }), 1, true);
     obstaclePins.forEach((pin, index) => {
       drawObstaclePin(pin.x, pin.y, pin.radius, gameState.pinContacts[index]);
     });
@@ -623,6 +870,7 @@
     ctx.setLineDash([]);
 
     drawProjectedTrace();
+    drawRetrogradeSystem((x, y) => mapMiniatureToProjection(x, y), gameState.scaleFactor, false);
 
     obstaclePins.forEach((pin, index) => {
       const projectedPin = mapMiniatureToProjection(pin.x, pin.y);
@@ -644,6 +892,106 @@
     drawJoint(primaryTip.x, primaryTip.y, "#e1bd77", 5);
     drawJoint(hub.x, hub.y, "#e6c27e", 7);
     drawStylus(endEffector.x, endEffector.y, secondaryWorldAngle, gameState.scaleFactor);
+    ctx.restore();
+  }
+
+  function drawRetrogradeSystem(mapPoint, scale, showPhaseLabels) {
+    const time = gameState.mode === "title" ? gameState.visualTime : gameState.elapsedTime;
+    const planets = getRetrogradeArmStates(time);
+    for (let index = 0; index < planets.length; index += 1) {
+      const planet = planets[index];
+      const anchor = mapPoint(planet.anchor.x, planet.anchor.y);
+      const tip = mapPoint(planet.tip.x, planet.tip.y);
+      const phaseColor = gameState.retrogradeFlash > 0
+        ? "#ff684f"
+        : planet.phase === "forward"
+          ? "#d8b56e"
+          : planet.phase === "retrograde" ? "#df806a" : "#c1c2ad";
+      const radius = planet.armLength * scale;
+
+      ctx.beginPath();
+      ctx.arc(
+        anchor.x,
+        anchor.y,
+        radius,
+        planet.baseAngle,
+        planet.baseAngle + planet.sweepAngle,
+        planet.sweepAngle < 0
+      );
+      ctx.setLineDash([2.5 * scale, 4 * scale]);
+      ctx.strokeStyle = planet.phase === "dwell"
+        ? "rgba(191, 193, 174, 0.2)"
+        : "rgba(218, 151, 105, 0.42)";
+      ctx.lineWidth = Math.max(0.8, scale);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      drawRetrogradeArm(anchor, tip, phaseColor, scale);
+      drawPlanetGear(anchor.x, anchor.y, planet.pivotRadius * scale, 0, phaseColor, scale);
+      drawPlanetGear(tip.x, tip.y, planet.gearRadius * scale, planet.angle, phaseColor, scale);
+
+      if (showPhaseLabels) {
+        const label = planet.phase === "forward"
+          ? "FWD"
+          : planet.phase === "retrograde" ? "RETRO" : "DWELL";
+        drawText(label, tip.x, tip.y - planet.gearRadius - 7, 6, phaseColor, 600, "center");
+      }
+    }
+  }
+
+  function drawRetrogradeArm(anchor, tip, color, scale) {
+    ctx.save();
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(anchor.x, anchor.y);
+    ctx.lineTo(tip.x, tip.y);
+    ctx.strokeStyle = "rgba(7, 13, 18, 0.95)";
+    ctx.lineWidth = 4.5 * scale;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(anchor.x, anchor.y);
+    ctx.lineTo(tip.x, tip.y);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2.5 * scale;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(anchor.x, anchor.y);
+    ctx.lineTo(tip.x, tip.y);
+    ctx.strokeStyle = "rgba(255, 228, 174, 0.65)";
+    ctx.lineWidth = Math.max(0.7, 0.8 * scale);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawPlanetGear(x, y, radius, angle, color, scale) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(angle);
+    ctx.beginPath();
+    for (let index = 0; index < 32; index += 1) {
+      const tooth = index % 4 === 0 || index % 4 === 1;
+      const edgeRadius = radius * (tooth ? 1.16 : 0.9);
+      const edgeAngle = (index / 32) * TAU;
+      const pointX = Math.cos(edgeAngle) * edgeRadius;
+      const pointY = Math.sin(edgeAngle) * edgeRadius;
+      if (index === 0) ctx.moveTo(pointX, pointY);
+      else ctx.lineTo(pointX, pointY);
+    }
+    ctx.closePath();
+    ctx.fillStyle = "#111b20";
+    ctx.fill();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = Math.max(0.8, scale);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(0, 0, radius * 0.52, 0, TAU);
+    ctx.strokeStyle = "rgba(232, 201, 145, 0.7)";
+    ctx.lineWidth = Math.max(0.6, 0.8 * scale);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(0, 0, Math.max(1.2, radius * 0.2), 0, TAU);
+    ctx.fillStyle = color;
+    ctx.fill();
     ctx.restore();
   }
 
@@ -828,12 +1176,19 @@
     ctx.fillStyle = "#6fc9c8";
     ctx.fill();
 
-    const errorLabel = gameState.pinCollision
-      ? "PIN COLLISION"
-      : gameState.wallCollision
-        ? "WALL LIMIT"
-        : `OFFTRACK ${Math.round(gameState.offTrackError)} PX`;
-    drawText(errorLabel, 545, 478, 8, gameState.pinCollision || gameState.wallCollision ? "#ef8d78" : "#c98b70", 600);
+    const retrogradeImpact = gameState.retrogradeFlash > 0;
+    const errorLabel = retrogradeImpact
+      ? "PLANET STRIKE"
+      : gameState.retrogradeCollision
+        ? "GEAR CONTACT"
+        : gameState.pinCollision
+          ? "PIN COLLISION"
+          : gameState.wallCollision
+            ? "WALL LIMIT"
+            : `OFFTRACK ${Math.round(gameState.offTrackError)} PX`;
+    const errorColor = retrogradeImpact || gameState.retrogradeCollision ||
+      gameState.pinCollision || gameState.wallCollision ? "#ef8d78" : "#c98b70";
+    drawText(errorLabel, 545, 478, 8, errorColor, 600);
     roundedRect(545, 490, 155, 3, 2);
     ctx.fillStyle = "rgba(201, 107, 86, 0.16)";
     ctx.fill();
@@ -858,7 +1213,28 @@
     ctx.stroke();
     drawText("A / D OR ← / →  PRIMARY ARM  ·  W / S OR ↑ / ↓  SECONDARY ARM", 480, 535, 8, "#c2ad83", 600, "center");
     drawText("Q FINE  ·  E BOOST  ·  SPACE CLUTCH  ·  DRAG IN BLUEPRINT TO STEER", 480, 550, 8, "#9aabac", 500, "center");
-    drawText("TRACE TARGET  ·  AVOID RED PINS  ·  KEEP THE NIB INSIDE THE WALL", 480, 567, 8, "#6f7e86", 500, "center");
+    drawText("TRACE TARGET  ·  AVOID RED PINS & RETROGRADE GEARS  ·  KEEP INSIDE WALL", 480, 567, 8, "#6f7e86", 500, "center");
+  }
+
+  function drawImpactFeedback() {
+    if (gameState.retrogradeFlash <= 0) return;
+    const pulse = 0.45 + 0.35 * Math.sin(gameState.visualTime * 28);
+    ctx.save();
+    ctx.strokeStyle = `rgba(255, 91, 70, ${pulse})`;
+    ctx.lineWidth = 2.5;
+    ctx.strokeRect(
+      BLUEPRINT_PANEL.x + 1,
+      BLUEPRINT_PANEL.y + 1,
+      BLUEPRINT_PANEL.width - 2,
+      BLUEPRINT_PANEL.height - 2
+    );
+    ctx.strokeRect(
+      WALL_PANEL.x + 1,
+      WALL_PANEL.y + 1,
+      WALL_PANEL.width - 2,
+      WALL_PANEL.height - 2
+    );
+    ctx.restore();
   }
 
   function drawOverlay() {
@@ -884,7 +1260,7 @@
     drawText(isTitle ? "PANTOGRAPH" : "PANTOGRAPH", WIDTH / 2, 228, 12, "#c4a76f", 600, "center");
 
     const description = isTitle
-      ? ["Trace the brass target in the miniature blueprint.", "Avoid red pins and keep the nib on the wall."]
+      ? ["Trace the brass target in the miniature blueprint.", "Avoid red pins and retrograde planetary gears."]
       : gameState.mode === "win"
         ? ["The two links have held their course", "through both tidal passages."]
         : ["The trace lost integrity or the links drifted.", "Try again and follow the target path."];
@@ -910,6 +1286,7 @@
     drawPlayfieldPanels();
     drawOrbit();
     drawProjectionWall();
+    drawImpactFeedback();
     drawSideReadouts();
     drawFooter();
     drawOverlay();
