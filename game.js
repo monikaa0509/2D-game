@@ -23,8 +23,12 @@
   const MAX_TIDE_TORQUE = 1.4;
   const TIDE_DAMPING = 1.6;
   const MAX_TIDE_DRIFT = 1.1;
+  const TUTORIAL_TIDE_DURATION = 12;
+  const TUTORIAL_TIDE_TORQUE = 0.38;
+  const TUTORIAL_MAX_TIDE_DRIFT = 0.3;
+  const LEVEL_1_DURATION = 45;
   const COVERAGE_WIN_THRESHOLD = 90;
-  const RUN_TIME_LIMIT = 30;
+  const RUN_TIME_LIMIT = 90;
   const MAX_OFFTRACK_ERROR = 64;
   const MAX_COLLISIONS = 4;
   const START_BUTTON = { x: 357, y: 359, width: 246, height: 49 };
@@ -39,8 +43,8 @@
     collisionCount: 0,
     tidePhase: "ebb",
     tideProgress: 0,
-    tideDuration: 6.5,
-    tideTimeRemaining: 6.5,
+    tideDuration: TUTORIAL_TIDE_DURATION,
+    tideTimeRemaining: TUTORIAL_TIDE_DURATION,
     tideWarning: false,
     currentDirection: 1,
     currentStrength: 0,
@@ -49,7 +53,7 @@
     stability: 0.72,
     playerAngle: -Math.PI / 2,
     targetAngle: -Math.PI / 2,
-    secondaryAngle: -0.62,
+    secondaryAngle: Math.PI,
     secondaryAngularVelocity: 0,
     scaleFactor: 2.4,
     projectionOffset: { x: 0, y: 0 },
@@ -304,8 +308,8 @@
     gameState.levelTime = 0;
     gameState.tidePhase = "ebb";
     gameState.tideProgress = 0;
-    gameState.tideDuration = 6.5;
-    gameState.tideTimeRemaining = 6.5;
+    gameState.tideDuration = TUTORIAL_TIDE_DURATION;
+    gameState.tideTimeRemaining = TUTORIAL_TIDE_DURATION;
     gameState.tideWarning = false;
     gameState.currentDirection = 1;
     gameState.currentStrength = 0;
@@ -313,7 +317,7 @@
     gameState.stability = 0.72;
     gameState.playerAngle = -Math.PI / 2;
     gameState.targetAngle = -Math.PI / 2;
-    gameState.secondaryAngle = -0.62;
+    gameState.secondaryAngle = Math.PI;
     gameState.secondaryAngularVelocity = 0;
     gameState.coverage = 0;
     gameState.integrity = 1;
@@ -448,7 +452,7 @@
     gameState.elapsedTime += dt;
     gameState.levelTime += dt;
 
-    const tideLength = gameState.level === 1 ? 6.5 : 5.25;
+    const tideLength = gameState.level === 1 ? TUTORIAL_TIDE_DURATION : 5.25;
     const tideCycle = gameState.levelTime / tideLength;
     const cycleNumber = Math.floor(tideCycle);
     const progress = tideCycle - cycleNumber;
@@ -466,10 +470,11 @@
       0,
       1
     );
-    gameState.currentTorque = gameState.currentDirection * MAX_TIDE_TORQUE * gameState.currentStrength;
+    const maxTideTorque = gameState.level === 1 ? TUTORIAL_TIDE_TORQUE : MAX_TIDE_TORQUE;
+    gameState.currentTorque = gameState.currentDirection * maxTideTorque * gameState.currentStrength;
 
     const direction = gameState.currentDirection;
-    const targetSpeed = gameState.level === 1 ? 0.56 : 0.72;
+    const targetSpeed = gameState.level === 1 ? 0.32 : 0.72;
     const playerSpeed = gameState.level === 1 ? 2.6 : 3;
     const slipMultiplier = gameState.retrogradeSlip > 0 ? 0.38 : 1;
     const precisionMultiplier = (gameState.fineHeld ? 0.32 : gameState.boostHeld ? 1.9 : 1) * slipMultiplier;
@@ -478,11 +483,10 @@
       gameState.secondaryAngularVelocity += (
         gameState.currentTorque - TIDE_DAMPING * gameState.secondaryAngularVelocity
       ) * dt;
-      gameState.secondaryAngularVelocity = clamp(
-        gameState.secondaryAngularVelocity,
-        -MAX_TIDE_DRIFT,
-        MAX_TIDE_DRIFT
-      );
+      const maxTideDrift = gameState.level === 1
+        ? TUTORIAL_MAX_TIDE_DRIFT
+        : MAX_TIDE_DRIFT;
+      gameState.secondaryAngularVelocity = clamp(gameState.secondaryAngularVelocity, -maxTideDrift, maxTideDrift);
       gameState.secondaryAngle += gameState.secondaryAngularVelocity * dt;
     } else {
       gameState.secondaryAngularVelocity = 0;
@@ -503,17 +507,21 @@
       gameState.secondaryAngle += secondaryInput * 2 * precisionMultiplier * dt;
     }
 
-    const retrogradeArms = getRetrogradeArmStates(gameState.elapsedTime);
-    updateRetrogradeCollisions(
-      previousPlayerAngle,
-      previousSecondaryAngle,
-      getPlayerLinkagePositions(0, 0),
-      retrogradeArms
-    );
+    if (gameState.level > 1) {
+      const retrogradeArms = getRetrogradeArmStates(gameState.elapsedTime);
+      updateRetrogradeCollisions(
+        previousPlayerAngle,
+        previousSecondaryAngle,
+        getPlayerLinkagePositions(0, 0),
+        retrogradeArms
+      );
+    } else {
+      gameState.retrogradeCollision = false;
+    }
 
     const error = Math.abs(angleDifference(gameState.playerAngle, gameState.targetAngle));
     const tolerance = gameState.level === 1 ? 0.22 : 0.17;
-    if (gameState.stability > 0) {
+    if (gameState.level > 1 && gameState.stability > 0) {
       if (error <= tolerance) {
         gameState.stability += 0.13 * dt;
       } else if (error > 0.72) {
@@ -548,7 +556,7 @@
         ? "coverage"
         : "accuracy";
       finishRun("lose", reason);
-    } else if (gameState.level === 1 && gameState.levelTime >= 13) {
+    } else if (gameState.level === 1 && gameState.levelTime >= LEVEL_1_DURATION) {
       gameState.level = 2;
       gameState.levelTime = 0;
       gameState.tidePhase = "ebb";
@@ -561,6 +569,14 @@
       gameState.currentTorque = 0;
       gameState.secondaryAngularVelocity = 0;
       gameState.stability = clamp(gameState.stability + 0.16, 0, 1);
+      gameState.retrogradeAngles = getRetrogradeArmStates(gameState.elapsedTime)
+        .map((planet) => planet.angle);
+      gameState.retrogradeContacts.fill(false);
+      gameState.retrogradeCooldowns.fill(0);
+      gameState.pinContacts.fill(false);
+      gameState.retrogradeCollision = false;
+      gameState.pinCollision = false;
+      gameState.wallCollision = false;
     }
   }
 
@@ -737,17 +753,21 @@
 
     let pinCollision = false;
     let newPinContacts = 0;
-    for (let index = 0; index < obstaclePins.length; index += 1) {
-      const pin = obstaclePins[index];
-      const deltaX = linkage.x2 - pin.x;
-      const deltaY = linkage.y2 - pin.y;
-      const contact = deltaX * deltaX + deltaY * deltaY <= pin.radius * pin.radius;
-      if (contact && !gameState.pinContacts[index]) {
-        gameState.integrity -= 0.14;
-        newPinContacts += 1;
+    if (gameState.level > 1) {
+      for (let index = 0; index < obstaclePins.length; index += 1) {
+        const pin = obstaclePins[index];
+        const deltaX = linkage.x2 - pin.x;
+        const deltaY = linkage.y2 - pin.y;
+        const contact = deltaX * deltaX + deltaY * deltaY <= pin.radius * pin.radius;
+        if (contact && !gameState.pinContacts[index]) {
+          gameState.integrity -= 0.14;
+          newPinContacts += 1;
+        }
+        gameState.pinContacts[index] = contact;
+        pinCollision = pinCollision || contact;
       }
-      gameState.pinContacts[index] = contact;
-      pinCollision = pinCollision || contact;
+    } else {
+      gameState.pinContacts.fill(false);
     }
     gameState.pinCollision = pinCollision;
 
@@ -772,12 +792,14 @@
     if (pinCollision) gameState.integrity -= 0.14 * dt;
     if (wallCollision) gameState.integrity -= 0.26 * dt;
     if (gameState.offTrackError > PATH_TOLERANCE_PIXELS) {
-      const severity = clamp(
-        (gameState.offTrackError - PATH_TOLERANCE_PIXELS) / 60,
-        0,
-        1
-      );
-      gameState.integrity -= (0.025 + severity * 0.075) * dt;
+      if (gameState.level > 1) {
+        const severity = clamp(
+          (gameState.offTrackError - PATH_TOLERANCE_PIXELS) / 60,
+          0,
+          1
+        );
+        gameState.integrity -= (0.025 + severity * 0.075) * dt;
+      }
     } else if (!pinCollision && !wallCollision && gameState.integrity > 0) {
       gameState.integrity += 0.025 * dt;
     }
@@ -864,7 +886,10 @@
     ctx.stroke();
     drawText(status, 432, 36, 10, "#d4bc8e", 600, "center");
 
-    drawText(gameState.mode === "title" ? "LEVEL  —" : `LEVEL  0${gameState.level}`, 696, 36, 11, "#a9b2b4", 500);
+    const levelLabel = gameState.mode === "title"
+      ? "LEVEL  —"
+      : gameState.level === 1 ? "LEVEL 01  ·  TUTORIAL" : "LEVEL 02  ·  HAZARDS";
+    drawText(levelLabel, 696, 36, 9, "#a9b2b4", 500);
     const timer = gameState.mode === "playing"
       ? `${formatTime(gameState.elapsedTime)} / ${formatTime(RUN_TIME_LIMIT)}`
       : formatTime(gameState.elapsedTime);
@@ -890,9 +915,25 @@
     }
 
     drawText("MINIATURE BLUEPRINT", 52, 108, 11, "#d4c29a", 600);
-    drawText("TARGET PATH  /  RETROGRADE PLANETS", 52, 126, 8, "#728c91", 500);
+    drawText(
+      gameState.level === 1 ? "TARGET PATH  /  MINIATURE SCALE 1:1" : "TARGET PATH  /  RETROGRADE PLANETS",
+      52,
+      126,
+      8,
+      "#728c91",
+      500
+    );
     drawText("GIANT WALL", 365, 108, 11, "#d4c29a", 600);
-    drawText("SCALED STYLUS TRACE", 365, 126, 8, "#728c91", 500);
+    drawText(
+      gameState.level === 1
+        ? `STYLUS OUTPUT  /  MINIATURE MOVEMENT × ${gameState.scaleFactor.toFixed(1)}`
+        : "SCALED STYLUS TRACE",
+      365,
+      126,
+      8,
+      "#728c91",
+      500
+    );
     drawText(`${gameState.scaleFactor.toFixed(1)}×`, 895, 108, 13, "#d9b977", 600, "right");
     drawText("MAGNIFICATION", 895, 126, 8, "#728c91", 500, "right");
   }
@@ -923,7 +964,11 @@
     ctx.save();
     ctx.translate(BLUEPRINT_CENTER_X, BLUEPRINT_CENTER_Y);
 
-    for (const radius of [ORBIT_RADIUS, 88, 72, 55, 38, 21]) {
+    const tutorialMode = gameState.level === 1;
+    const guideRings = tutorialMode
+      ? [ORBIT_RADIUS, 72]
+      : [ORBIT_RADIUS, 88, 72, 55, 38, 21];
+    for (const radius of guideRings) {
       ctx.beginPath();
       ctx.arc(0, 0, radius, 0, TAU);
       ctx.strokeStyle = radius === ORBIT_RADIUS
@@ -935,10 +980,10 @@
     }
     ctx.setLineDash([]);
 
-    for (let degree = 0; degree < 360; degree += 1) {
+    for (let degree = 0; degree < 360; degree += tutorialMode ? 15 : 1) {
       const angle = (degree * Math.PI) / 180;
       const major = degree % 30 === 0;
-      const medium = degree % 10 === 0;
+      const medium = !tutorialMode && degree % 10 === 0;
       const inner = ORBIT_RADIUS - (major ? 15 : medium ? 9 : 4);
       ctx.beginPath();
       ctx.moveTo(Math.cos(angle) * inner, Math.sin(angle) * inner);
@@ -964,10 +1009,12 @@
     ctx.stroke();
     ctx.setLineDash([]);
 
-    drawRetrogradeSystem((x, y) => ({ x, y }), 1, true);
-    obstaclePins.forEach((pin, index) => {
-      drawObstaclePin(pin.x, pin.y, pin.radius, gameState.pinContacts[index]);
-    });
+    if (!tutorialMode) {
+      drawRetrogradeSystem((x, y) => ({ x, y }), 1, true);
+      obstaclePins.forEach((pin, index) => {
+        drawObstaclePin(pin.x, pin.y, pin.radius, gameState.pinContacts[index]);
+      });
+    }
 
     const targetX = Math.cos(gameState.targetAngle) * ORBIT_RADIUS;
     const targetY = Math.sin(gameState.targetAngle) * ORBIT_RADIUS;
@@ -1020,17 +1067,18 @@
     ctx.setLineDash([]);
 
     drawProjectedTrace();
-    drawRetrogradeSystem((x, y) => mapMiniatureToProjection(x, y), gameState.scaleFactor, false);
-
-    obstaclePins.forEach((pin, index) => {
-      const projectedPin = mapMiniatureToProjection(pin.x, pin.y);
-      drawObstaclePin(
-        projectedPin.x,
-        projectedPin.y,
-        pin.radius * gameState.scaleFactor,
-        gameState.pinContacts[index]
-      );
-    });
+    if (gameState.level > 1) {
+      drawRetrogradeSystem((x, y) => mapMiniatureToProjection(x, y), gameState.scaleFactor, false);
+      obstaclePins.forEach((pin, index) => {
+        const projectedPin = mapMiniatureToProjection(pin.x, pin.y);
+        drawObstaclePin(
+          projectedPin.x,
+          projectedPin.y,
+          pin.radius * gameState.scaleFactor,
+          gameState.pinContacts[index]
+        );
+      });
+    }
 
     const linkage = getPlayerLinkagePositions(0, 0);
     const hub = mapMiniatureToProjection(0, 0);
@@ -1361,14 +1409,25 @@
   function drawSideReadouts() {
     const pulse = 0.55 + 0.45 * Math.sin(gameState.visualTime * 9);
     const directionColor = gameState.tideWarning
-      ? `rgba(238, 137, 105, ${pulse})`
+      ? gameState.level === 1
+        ? `rgba(224, 190, 119, ${pulse})`
+        : `rgba(238, 137, 105, ${pulse})`
       : gameState.tidePhase === "ebb" ? "#76c9c5" : "#d8b16f";
-    const phaseLabel = gameState.tidePhase === "ebb" ? "EBB  CW" : "FLOOD  CCW";
+    const phaseLabel = gameState.level === 1
+      ? gameState.tidePhase === "ebb" ? "GENTLE EBB" : "GENTLE FLOOD"
+      : gameState.tidePhase === "ebb" ? "EBB  CW" : "FLOOD  CCW";
     const countdownLabel = gameState.tideWarning
       ? `REVERSAL IN ${gameState.tideTimeRemaining.toFixed(1)}s`
       : `REV IN ${gameState.tideTimeRemaining.toFixed(1)}s`;
     drawText(phaseLabel, 52, 478, 8, directionColor, 600);
-    drawText(`FORCE ${Math.round(gameState.currentStrength * 100)}%`, 139, 478, 8, "#a9b7b4", 600);
+    drawText(
+      `${gameState.level === 1 ? "DRIFT" : "FORCE"} ${Math.round(gameState.currentStrength * 100)}%`,
+      139,
+      478,
+      8,
+      "#a9b7b4",
+      600
+    );
     drawText(countdownLabel, 320, 478, 8, directionColor, 600, "right");
 
     roundedRect(52, 490, 78, 3, 2);
@@ -1433,7 +1492,17 @@
     ctx.stroke();
     drawText("A / D OR ← / →  PRIMARY ARM  ·  W / S OR ↑ / ↓  SECONDARY ARM", 480, 535, 8, "#c2ad83", 600, "center");
     drawText("Q FINE  ·  E BOOST  ·  SPACE CLUTCH  ·  DRAG IN BLUEPRINT TO STEER", 480, 550, 8, "#9aabac", 500, "center");
-    drawText("TRACE TARGET  ·  AVOID RED PINS & RETROGRADE GEARS  ·  KEEP INSIDE WALL", 480, 567, 8, "#6f7e86", 500, "center");
+    drawText(
+      gameState.level === 1
+        ? `MINIATURE NIB MOVES 1×  ·  WALL OUTPUT MOVES ${gameState.scaleFactor.toFixed(1)}×  ·  GENTLE TIDE DRIFTS THE SECONDARY ARM`
+        : "TRACE TARGET  ·  AVOID RED PINS & RETROGRADE GEARS  ·  KEEP INSIDE WALL",
+      480,
+      567,
+      8,
+      "#6f7e86",
+      500,
+      "center"
+    );
   }
 
   function drawImpactFeedback() {
@@ -1489,8 +1558,8 @@
     );
 
     if (isTitle) {
-      drawText("Trace the brass target in the miniature blueprint.", WIDTH / 2, 277, 13, "#aab6b8", 400, "center");
-      drawText("Avoid red pins and retrograde planetary gears.", WIDTH / 2, 298, 13, "#aab6b8", 400, "center");
+      drawText("Level 01 is a quiet tutorial room with no planetary hazards.", WIDTH / 2, 277, 12, "#aab6b8", 400, "center");
+      drawText(`Learn the 1:1 blueprint, ${gameState.scaleFactor.toFixed(1)}× wall projection, and gentle tide drift.`, WIDTH / 2, 298, 12, "#aab6b8", 400, "center");
     } else {
       const reasonLabels = {
         coverage: "90% COVERAGE TARGET REACHED",
@@ -1512,7 +1581,7 @@
 
       const columns = [
         { x: 350, label: "COVERAGE", value: `${Math.round(stats.coverage)}%` },
-        { x: 480, label: "TIME / 00:30", value: formatTime(stats.elapsedTime) },
+        { x: 480, label: `TIME / ${formatTime(RUN_TIME_LIMIT)}`, value: formatTime(stats.elapsedTime) },
         { x: 610, label: "COLLISIONS", value: `${stats.collisions} / ${MAX_COLLISIONS}` }
       ];
       for (const column of columns) {
