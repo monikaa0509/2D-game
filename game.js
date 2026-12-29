@@ -19,6 +19,10 @@
   const SECONDARY_ARM_LENGTH = 22;
   const TARGET_PATH_SIZE = 3.4;
   const PATH_TOLERANCE_PIXELS = 14;
+  const TIDE_WARNING_SECONDS = 2;
+  const MAX_TIDE_TORQUE = 1.4;
+  const TIDE_DAMPING = 1.6;
+  const MAX_TIDE_DRIFT = 1.1;
   const TAU = Math.PI * 2;
 
   const gameState = {
@@ -27,11 +31,18 @@
     elapsedTime: 0,
     tidePhase: "ebb",
     tideProgress: 0,
+    tideDuration: 6.5,
+    tideTimeRemaining: 6.5,
+    tideWarning: false,
+    currentDirection: 1,
+    currentStrength: 0,
+    currentTorque: 0,
     levelTime: 0,
     stability: 0.72,
     playerAngle: -Math.PI / 2,
     targetAngle: -Math.PI / 2,
     secondaryAngle: -0.62,
+    secondaryAngularVelocity: 0,
     scaleFactor: 2.4,
     projectionOffset: { x: 0, y: 0 },
     coverage: 0,
@@ -158,6 +169,15 @@
       coveredCheckpoints: gameState.coveredCheckpointCount,
       totalCheckpoints: targetCheckpoints.length
     }),
+    getTideState: () => ({
+      phase: gameState.tidePhase,
+      direction: gameState.currentDirection,
+      strength: gameState.currentStrength,
+      torque: gameState.currentTorque,
+      secondsToReversal: gameState.tideTimeRemaining,
+      warning: gameState.tideWarning,
+      angularVelocity: gameState.secondaryAngularVelocity
+    }),
     getProjectionSettings: () => ({
       scaleFactor: gameState.scaleFactor,
       offset: { ...gameState.projectionOffset }
@@ -171,10 +191,17 @@
     gameState.levelTime = 0;
     gameState.tidePhase = "ebb";
     gameState.tideProgress = 0;
+    gameState.tideDuration = 6.5;
+    gameState.tideTimeRemaining = 6.5;
+    gameState.tideWarning = false;
+    gameState.currentDirection = 1;
+    gameState.currentStrength = 0;
+    gameState.currentTorque = 0;
     gameState.stability = 0.72;
     gameState.playerAngle = -Math.PI / 2;
     gameState.targetAngle = -Math.PI / 2;
     gameState.secondaryAngle = -0.62;
+    gameState.secondaryAngularVelocity = 0;
     gameState.coverage = 0;
     gameState.integrity = 1;
     gameState.offTrackError = 0;
@@ -213,16 +240,40 @@
     const tideLength = gameState.level === 1 ? 6.5 : 5.25;
     const tideCycle = gameState.levelTime / tideLength;
     const cycleNumber = Math.floor(tideCycle);
-    gameState.tideProgress = tideCycle - cycleNumber;
+    const progress = tideCycle - cycleNumber;
+    gameState.tideProgress = progress;
+    gameState.tideDuration = tideLength;
     gameState.tidePhase = cycleNumber % 2 === 0 ? "ebb" : "flood";
+    gameState.currentDirection = gameState.tidePhase === "ebb" ? 1 : -1;
+    gameState.tideTimeRemaining = Math.max(0, tideLength * (1 - progress));
+    gameState.tideWarning = gameState.tideTimeRemaining <= TIDE_WARNING_SECONDS;
+    const warningFade = gameState.tideWarning
+      ? clamp(gameState.tideTimeRemaining / TIDE_WARNING_SECONDS, 0, 1)
+      : 1;
+    gameState.currentStrength = clamp(
+      Math.sin(Math.PI * progress) * warningFade,
+      0,
+      1
+    );
+    gameState.currentTorque = gameState.currentDirection * MAX_TIDE_TORQUE * gameState.currentStrength;
 
-    const direction = gameState.tidePhase === "ebb" ? 1 : -1;
+    const direction = gameState.currentDirection;
     const targetSpeed = gameState.level === 1 ? 0.56 : 0.72;
     const playerSpeed = gameState.level === 1 ? 2.6 : 3;
     const precisionMultiplier = gameState.fineHeld ? 0.32 : gameState.boostHeld ? 1.9 : 1;
     if (!gameState.clutchHeld) {
       gameState.targetAngle += direction * targetSpeed * dt;
-      gameState.secondaryAngle += direction * (gameState.level === 1 ? 0.74 : 0.92) * dt;
+      gameState.secondaryAngularVelocity += (
+        gameState.currentTorque - TIDE_DAMPING * gameState.secondaryAngularVelocity
+      ) * dt;
+      gameState.secondaryAngularVelocity = clamp(
+        gameState.secondaryAngularVelocity,
+        -MAX_TIDE_DRIFT,
+        MAX_TIDE_DRIFT
+      );
+      gameState.secondaryAngle += gameState.secondaryAngularVelocity * dt;
+    } else {
+      gameState.secondaryAngularVelocity = 0;
     }
 
     const primaryInput = Number(gameState.rightHeld) - Number(gameState.leftHeld);
@@ -262,6 +313,15 @@
       if (gameState.level === 1) {
         gameState.level = 2;
         gameState.levelTime = 0;
+        gameState.tidePhase = "ebb";
+        gameState.tideProgress = 0;
+        gameState.tideDuration = 5.25;
+        gameState.tideTimeRemaining = 5.25;
+        gameState.tideWarning = false;
+        gameState.currentDirection = 1;
+        gameState.currentStrength = 0;
+        gameState.currentTorque = 0;
+        gameState.secondaryAngularVelocity = 0;
         gameState.stability = clamp(gameState.stability + 0.16, 0, 1);
       } else {
         gameState.mode = "win";
@@ -399,7 +459,13 @@
     drawText("TIDAL ALIGNMENT INSTRUMENT", 45, 49, 9, "#71818b", 500);
 
     const status = gameState.mode === "playing"
-      ? "IN MOTION"
+      ? gameState.clutchHeld
+        ? "CLUTCH HOLD"
+        : gameState.fineHeld
+          ? "FINE CONTROL"
+          : gameState.boostHeld
+            ? "BOOST"
+            : gameState.pointerSteering ? "DRAG STEER" : "IN MOTION"
       : gameState.mode === "title" ? "STANDBY" : gameState.mode.toUpperCase();
     roundedRect(376, 21, 112, 29, 14);
     ctx.fillStyle = "rgba(190, 157, 99, 0.1)";
@@ -728,21 +794,30 @@
   }
 
   function drawSideReadouts() {
-    drawText("TIDE", 52, 478, 8, "#72858a", 600);
-    drawText(gameState.tidePhase.toUpperCase(), 86, 478, 9, "#d1b47c", 600);
-    const controlMode = gameState.pointerSteering
-      ? "DRAG STEER"
-      : gameState.fineHeld
-        ? "FINE MODE"
-        : gameState.boostHeld
-          ? "BOOST"
-          : gameState.clutchHeld ? "CLUTCH" : "KEY STEER";
-    drawText(controlMode, 320, 478, 8, "#86c7cd", 600, "right");
-    roundedRect(52, 490, 98, 3, 2);
-    ctx.fillStyle = "rgba(207, 174, 116, 0.18)";
+    const pulse = 0.55 + 0.45 * Math.sin(gameState.visualTime * 9);
+    const directionColor = gameState.tideWarning
+      ? `rgba(238, 137, 105, ${pulse})`
+      : gameState.tidePhase === "ebb" ? "#76c9c5" : "#d8b16f";
+    const phaseLabel = gameState.tidePhase === "ebb" ? "EBB  CW" : "FLOOD  CCW";
+    const countdownLabel = gameState.tideWarning
+      ? `REVERSAL IN ${gameState.tideTimeRemaining.toFixed(1)}s`
+      : `REV IN ${gameState.tideTimeRemaining.toFixed(1)}s`;
+    drawText(phaseLabel, 52, 478, 8, directionColor, 600);
+    drawText(`FORCE ${Math.round(gameState.currentStrength * 100)}%`, 139, 478, 8, "#a9b7b4", 600);
+    drawText(countdownLabel, 320, 478, 8, directionColor, 600, "right");
+
+    roundedRect(52, 490, 78, 3, 2);
+    ctx.fillStyle = "rgba(159, 177, 170, 0.15)";
     ctx.fill();
-    roundedRect(52, 490, 98 * gameState.tideProgress, 3, 2);
-    ctx.fillStyle = "#c7a76b";
+    roundedRect(52, 490, 78 * gameState.currentStrength, 3, 2);
+    ctx.fillStyle = directionColor;
+    ctx.fill();
+
+    roundedRect(140, 490, 180, 3, 2);
+    ctx.fillStyle = "rgba(159, 177, 170, 0.15)";
+    ctx.fill();
+    roundedRect(140, 490, 180 * clamp(gameState.tideTimeRemaining / gameState.tideDuration, 0, 1), 3, 2);
+    ctx.fillStyle = directionColor;
     ctx.fill();
 
     drawText(`COVERAGE ${Math.round(gameState.coverage)}%`, 365, 478, 8, "#82c8c5", 600);
