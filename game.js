@@ -7,7 +7,9 @@
   const HEIGHT = 600;
   const CENTER_X = 480;
   const CENTER_Y = 323;
-  const ORBIT_RADIUS = 174;
+  const ORBIT_RADIUS = 180;
+  const PRIMARY_ARM_LENGTH = 88;
+  const SECONDARY_ARM_LENGTH = 73;
   const TAU = Math.PI * 2;
 
   const gameState = {
@@ -20,10 +22,12 @@
     stability: 0.72,
     playerAngle: -Math.PI / 2,
     targetAngle: -Math.PI / 2,
+    secondaryAngle: -0.62,
     visualTime: 0,
     leftHeld: false,
     rightHeld: false
   };
+  const tracePoints = [];
 
   const stars = Array.from({ length: 54 }, (_, index) => {
     const x = (index * 173 + 71) % WIDTH;
@@ -36,6 +40,33 @@
   const angleDifference = (from, to) =>
     Math.atan2(Math.sin(to - from), Math.cos(to - from));
 
+  function computeLinkageJointPositions({
+    originX,
+    originY,
+    primaryAngle,
+    secondaryRelativeAngle,
+    primaryLength,
+    secondaryLength
+  }) {
+    const x1 = originX + Math.cos(primaryAngle) * primaryLength;
+    const y1 = originY + Math.sin(primaryAngle) * primaryLength;
+    const endAngle = primaryAngle + secondaryRelativeAngle;
+    const x2 = x1 + Math.cos(endAngle) * secondaryLength;
+    const y2 = y1 + Math.sin(endAngle) * secondaryLength;
+
+    return {
+      hub: { x: originX, y: originY },
+      primaryTip: { x: x1, y: y1 },
+      endEffector: { x: x2, y: y2 },
+      x1,
+      y1,
+      x2,
+      y2
+    };
+  }
+
+  window.OrreryPantograph = Object.freeze({ computeLinkageJointPositions });
+
   function startGame() {
     gameState.mode = "playing";
     gameState.level = 1;
@@ -46,14 +77,19 @@
     gameState.stability = 0.72;
     gameState.playerAngle = -Math.PI / 2;
     gameState.targetAngle = -Math.PI / 2;
+    gameState.secondaryAngle = -0.62;
     gameState.leftHeld = false;
     gameState.rightHeld = false;
+    tracePoints.length = 0;
     canvas.focus();
   }
 
   function update(dt) {
     gameState.visualTime += dt;
-    if (gameState.mode !== "playing") return;
+    if (gameState.mode !== "playing") {
+      gameState.secondaryAngle += 0.22 * dt;
+      return;
+    }
 
     gameState.elapsedTime += dt;
     gameState.levelTime += dt;
@@ -68,6 +104,7 @@
     const targetSpeed = gameState.level === 1 ? 0.56 : 0.72;
     const playerSpeed = gameState.level === 1 ? 2.05 : 2.4;
     gameState.targetAngle += direction * targetSpeed * dt;
+    gameState.secondaryAngle += direction * (gameState.level === 1 ? 0.74 : 0.92) * dt;
 
     if (gameState.leftHeld !== gameState.rightHeld) {
       gameState.playerAngle += (gameState.rightHeld ? 1 : -1) * playerSpeed * dt;
@@ -83,6 +120,10 @@
       gameState.stability -= 0.025 * dt;
     }
     gameState.stability = clamp(gameState.stability, 0, 1);
+
+    const linkage = getPlayerLinkagePositions();
+    tracePoints.push({ x: linkage.x2, y: linkage.y2 });
+    if (tracePoints.length > 180) tracePoints.shift();
 
     if (gameState.stability <= 0) {
       gameState.mode = "lose";
@@ -173,34 +214,38 @@
     ctx.save();
     ctx.translate(CENTER_X, CENTER_Y);
 
-    for (const radius of [ORBIT_RADIUS, 145, 104, 53]) {
+    for (const radius of [ORBIT_RADIUS, 155, 130, 105, 76, 48]) {
       ctx.beginPath();
       ctx.arc(0, 0, radius, 0, TAU);
       ctx.strokeStyle = radius === ORBIT_RADIUS
         ? "rgba(197, 164, 106, 0.4)"
-        : "rgba(171, 191, 195, 0.12)";
-      ctx.lineWidth = radius === ORBIT_RADIUS ? 1.3 : 1;
-      ctx.setLineDash(radius === ORBIT_RADIUS ? [] : [2, 8]);
+        : "rgba(190, 151, 87, 0.2)";
+      ctx.lineWidth = radius === ORBIT_RADIUS ? 1.4 : 1;
+      ctx.setLineDash(radius === ORBIT_RADIUS || radius === 155 ? [] : [2, 8]);
       ctx.stroke();
     }
     ctx.setLineDash([]);
 
-    for (let index = 0; index < 48; index += 1) {
-      const angle = (index / 48) * TAU;
-      const major = index % 4 === 0;
-      const inner = ORBIT_RADIUS - (major ? 10 : 5);
+    for (let degree = 0; degree < 360; degree += 1) {
+      const angle = (degree * Math.PI) / 180;
+      const major = degree % 30 === 0;
+      const medium = degree % 10 === 0;
+      const inner = ORBIT_RADIUS - (major ? 15 : medium ? 9 : 4);
       ctx.beginPath();
       ctx.moveTo(Math.cos(angle) * inner, Math.sin(angle) * inner);
       ctx.lineTo(Math.cos(angle) * ORBIT_RADIUS, Math.sin(angle) * ORBIT_RADIUS);
-      ctx.strokeStyle = major ? "rgba(208, 178, 122, 0.72)" : "rgba(208, 178, 122, 0.34)";
-      ctx.lineWidth = major ? 1.2 : 0.8;
+      ctx.strokeStyle = major
+        ? "rgba(225, 190, 125, 0.9)"
+        : medium ? "rgba(208, 173, 111, 0.62)" : "rgba(190, 151, 87, 0.34)";
+      ctx.lineWidth = major ? 1.35 : medium ? 1 : 0.65;
       ctx.stroke();
     }
 
     const targetX = Math.cos(gameState.targetAngle) * ORBIT_RADIUS;
     const targetY = Math.sin(gameState.targetAngle) * ORBIT_RADIUS;
-    const playerX = Math.cos(gameState.playerAngle) * ORBIT_RADIUS;
-    const playerY = Math.sin(gameState.playerAngle) * ORBIT_RADIUS;
+    const linkage = getPlayerLinkagePositions(0, 0);
+    const { primaryTip, endEffector } = linkage;
+    const secondaryWorldAngle = gameState.playerAngle + gameState.secondaryAngle;
 
     ctx.beginPath();
     ctx.moveTo(0, 0);
@@ -211,57 +256,129 @@
     ctx.stroke();
     ctx.setLineDash([]);
 
-    ctx.beginPath();
-    ctx.moveTo(-Math.cos(gameState.playerAngle) * 33, -Math.sin(gameState.playerAngle) * 33);
-    ctx.lineTo(playerX, playerY);
-    ctx.strokeStyle = "#74c4cb";
-    ctx.lineWidth = 3;
-    ctx.shadowColor = "rgba(116, 196, 203, 0.55)";
-    ctx.shadowBlur = 13;
-    ctx.stroke();
-    ctx.shadowBlur = 0;
-
-    ctx.beginPath();
-    ctx.moveTo(targetX, targetY);
-    ctx.lineTo(targetX * 0.78, targetY * 0.78);
-    ctx.strokeStyle = "#e2bf7c";
-    ctx.lineWidth = 3;
-    ctx.stroke();
+    drawTrace();
+    drawArm(0, 0, primaryTip.x, primaryTip.y, 12);
+    drawArm(primaryTip.x, primaryTip.y, endEffector.x, endEffector.y, 10);
 
     drawJoint(targetX, targetY, "#e2bf7c", 6);
-    drawJoint(playerX, playerY, "#83d4d8", 5);
-
-    ctx.beginPath();
-    ctx.arc(0, 0, 30, 0, TAU);
-    ctx.fillStyle = "#10202a";
-    ctx.fill();
-    ctx.strokeStyle = "rgba(207, 174, 116, 0.8)";
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(0, 0, 19, 0, TAU);
-    ctx.strokeStyle = "rgba(207, 174, 116, 0.38)";
-    ctx.stroke();
-    ctx.fillStyle = "#c9ab70";
-    ctx.beginPath();
-    ctx.arc(0, 0, 5, 0, TAU);
-    ctx.fill();
+    drawJoint(primaryTip.x, primaryTip.y, "#e1bd77", 7);
+    drawStylus(endEffector.x, endEffector.y, secondaryWorldAngle);
+    drawJoint(0, 0, "#e6c27e", 10);
 
     ctx.restore();
 
-    drawText("REFERENCE", CENTER_X + Math.cos(gameState.targetAngle) * 211, CENTER_Y + Math.sin(gameState.targetAngle) * 211, 9, "#c5a66e", 600, "center");
-    drawText("FOLLOWER", CENTER_X + Math.cos(gameState.playerAngle) * 206, CENTER_Y + Math.sin(gameState.playerAngle) * 206, 9, "#86c7cd", 600, "center");
+    drawText("REFERENCE", CENTER_X + Math.cos(gameState.targetAngle) * 194, CENTER_Y + Math.sin(gameState.targetAngle) * 194, 9, "#c5a66e", 600, "center");
+    drawText("STYLUS", CENTER_X + endEffector.x * 1.12, CENTER_Y + endEffector.y * 1.12, 9, "#86c7cd", 600, "center");
   }
 
   function drawJoint(x, y, color, radius) {
+    ctx.save();
     ctx.beginPath();
     ctx.arc(x, y, radius + 3, 0, TAU);
-    ctx.fillStyle = "rgba(8, 16, 23, 0.95)";
+    ctx.fillStyle = "#0a151d";
     ctx.fill();
     ctx.beginPath();
-    ctx.arc(x, y, radius, 0, TAU);
-    ctx.fillStyle = color;
+    ctx.arc(x, y, radius + 1, 0, TAU);
+    ctx.strokeStyle = "rgba(236, 199, 129, 0.86)";
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(x, y, radius - 1, 0, TAU);
+    const metal = ctx.createRadialGradient(x - 2, y - 2, 1, x, y, radius);
+    metal.addColorStop(0, "#ead093");
+    metal.addColorStop(0.45, color);
+    metal.addColorStop(1, "#654a28");
+    ctx.fillStyle = metal;
     ctx.fill();
+    ctx.beginPath();
+    ctx.arc(x, y, Math.max(1.5, radius * 0.24), 0, TAU);
+    ctx.fillStyle = "#17242a";
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function getPlayerLinkagePositions(originX = CENTER_X, originY = CENTER_Y) {
+    return computeLinkageJointPositions({
+      originX,
+      originY,
+      primaryAngle: gameState.playerAngle,
+      secondaryRelativeAngle: gameState.secondaryAngle,
+      primaryLength: PRIMARY_ARM_LENGTH,
+      secondaryLength: SECONDARY_ARM_LENGTH
+    });
+  }
+
+  function drawArm(x1, y1, x2, y2, width) {
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.strokeStyle = "#392c1b";
+    ctx.lineWidth = width + 4;
+    ctx.stroke();
+
+    const brass = ctx.createLinearGradient(x1, y1, x2, y2);
+    brass.addColorStop(0, "#80623a");
+    brass.addColorStop(0.48, "#e0bd78");
+    brass.addColorStop(1, "#967445");
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.strokeStyle = brass;
+    ctx.lineWidth = width;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.strokeStyle = "rgba(255, 232, 177, 0.7)";
+    ctx.lineWidth = 1.1;
+    ctx.stroke();
+    ctx.lineCap = "butt";
+  }
+
+  function drawStylus(x, y, angle) {
+    const shaftLength = 19;
+    const baseX = x - Math.cos(angle) * shaftLength;
+    const baseY = y - Math.sin(angle) * shaftLength;
+    ctx.save();
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(baseX, baseY);
+    ctx.lineTo(x, y);
+    ctx.strokeStyle = "#5d4729";
+    ctx.lineWidth = 5;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(baseX + Math.cos(angle) * 3, baseY + Math.sin(angle) * 3);
+    ctx.lineTo(x - Math.cos(angle) * 3, y - Math.sin(angle) * 3);
+    ctx.strokeStyle = "#e3c27e";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.shadowColor = "rgba(105, 220, 226, 0.9)";
+    ctx.shadowBlur = 12;
+    ctx.beginPath();
+    ctx.arc(x, y, 3.5, 0, TAU);
+    ctx.fillStyle = "#9ce9e8";
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.lineCap = "butt";
+    ctx.restore();
+  }
+
+  function drawTrace() {
+    if (tracePoints.length < 2) return;
+    for (let index = 1; index < tracePoints.length; index += 1) {
+      const age = index / tracePoints.length;
+      const previous = tracePoints[index - 1];
+      const current = tracePoints[index];
+      ctx.beginPath();
+      ctx.moveTo(previous.x - CENTER_X, previous.y - CENTER_Y);
+      ctx.lineTo(current.x - CENTER_X, current.y - CENTER_Y);
+      ctx.strokeStyle = `rgba(106, 212, 216, ${age * 0.42})`;
+      ctx.lineWidth = 1 + age * 1.2;
+      ctx.stroke();
+    }
   }
 
   function drawSideReadouts() {
