@@ -15,9 +15,10 @@
   const WALL_PANEL = { x: 348, y: 94, width: 574, height: 410 };
   const WALL_SURFACE = { x: 364, y: 139, width: 542, height: 321 };
   const ORBIT_RADIUS = 105;
-  const PRIMARY_ARM_LENGTH = 42;
-  const SECONDARY_ARM_LENGTH = 30;
+  const PRIMARY_ARM_LENGTH = 40;
+  const SECONDARY_ARM_LENGTH = 22;
   const TARGET_PATH_SIZE = 3.4;
+  const PATH_TOLERANCE_PIXELS = 14;
   const TAU = Math.PI * 2;
 
   const gameState = {
@@ -31,8 +32,16 @@
     playerAngle: -Math.PI / 2,
     targetAngle: -Math.PI / 2,
     secondaryAngle: -0.62,
-    scaleFactor: 2.7,
+    scaleFactor: 2.4,
     projectionOffset: { x: 0, y: 0 },
+    coverage: 0,
+    integrity: 1,
+    offTrackError: 0,
+    pinCollision: false,
+    wallCollision: false,
+    coveredCheckpointCount: 0,
+    checkpointHits: [],
+    pinContacts: [],
     visualTime: 0,
     leftHeld: false,
     rightHeld: false
@@ -51,6 +60,14 @@
       )
     };
   });
+  const targetCheckpoints = targetPath.filter((_, index) => index < 360 && index % 3 === 0);
+  const obstaclePins = [
+    { x: -14, y: -9, radius: 4 },
+    { x: 14, y: -9, radius: 4 },
+    { x: 0, y: 15, radius: 4 }
+  ];
+  gameState.checkpointHits = Array(targetCheckpoints.length).fill(false);
+  gameState.pinContacts = Array(obstaclePins.length).fill(false);
 
   const stars = Array.from({ length: 54 }, (_, index) => {
     const x = (index * 173 + 71) % WIDTH;
@@ -119,6 +136,15 @@
     computeLinkageJointPositions,
     mapMiniatureToProjection,
     setProjectionSettings,
+    getValidationState: () => ({
+      coverage: gameState.coverage,
+      integrity: gameState.integrity,
+      offTrackError: gameState.offTrackError,
+      pinCollision: gameState.pinCollision,
+      wallCollision: gameState.wallCollision,
+      coveredCheckpoints: gameState.coveredCheckpointCount,
+      totalCheckpoints: targetCheckpoints.length
+    }),
     getProjectionSettings: () => ({
       scaleFactor: gameState.scaleFactor,
       offset: { ...gameState.projectionOffset }
@@ -136,6 +162,14 @@
     gameState.playerAngle = -Math.PI / 2;
     gameState.targetAngle = -Math.PI / 2;
     gameState.secondaryAngle = -0.62;
+    gameState.coverage = 0;
+    gameState.integrity = 1;
+    gameState.offTrackError = 0;
+    gameState.pinCollision = false;
+    gameState.wallCollision = false;
+    gameState.coveredCheckpointCount = 0;
+    gameState.checkpointHits.fill(false);
+    gameState.pinContacts.fill(false);
     gameState.leftHeld = false;
     gameState.rightHeld = false;
     tracePoints.length = 0;
@@ -182,8 +216,9 @@
     const linkage = getPlayerLinkagePositions(0, 0);
     tracePoints.push({ x: linkage.x2, y: linkage.y2 });
     if (tracePoints.length > 180) tracePoints.shift();
+    updatePathValidation(dt, linkage);
 
-    if (gameState.stability <= 0) {
+    if (gameState.stability <= 0 || gameState.integrity <= 0) {
       gameState.mode = "lose";
     } else if (gameState.levelTime >= (gameState.level === 1 ? 13 : 16)) {
       if (gameState.level === 1) {
@@ -194,6 +229,82 @@
         gameState.mode = "win";
       }
     }
+  }
+
+  function distanceToTargetPath(x, y) {
+    let minimumSquaredDistance = Infinity;
+    for (let index = 0; index < targetPath.length - 1; index += 1) {
+      const start = targetPath[index];
+      const end = targetPath[index + 1];
+      const segmentX = end.x - start.x;
+      const segmentY = end.y - start.y;
+      const lengthSquared = segmentX * segmentX + segmentY * segmentY;
+      const projection = lengthSquared === 0
+        ? 0
+        : clamp(((x - start.x) * segmentX + (y - start.y) * segmentY) / lengthSquared, 0, 1);
+      const nearestX = start.x + segmentX * projection;
+      const nearestY = start.y + segmentY * projection;
+      const deltaX = x - nearestX;
+      const deltaY = y - nearestY;
+      minimumSquaredDistance = Math.min(
+        minimumSquaredDistance,
+        deltaX * deltaX + deltaY * deltaY
+      );
+    }
+    return Math.sqrt(minimumSquaredDistance);
+  }
+
+  function updatePathValidation(dt, linkage) {
+    const localTolerance = PATH_TOLERANCE_PIXELS / gameState.scaleFactor;
+    const toleranceSquared = localTolerance * localTolerance;
+    for (let index = 0; index < targetCheckpoints.length; index += 1) {
+      if (gameState.checkpointHits[index]) continue;
+      const checkpoint = targetCheckpoints[index];
+      const deltaX = linkage.x2 - checkpoint.x;
+      const deltaY = linkage.y2 - checkpoint.y;
+      if (deltaX * deltaX + deltaY * deltaY <= toleranceSquared) {
+        gameState.checkpointHits[index] = true;
+        gameState.coveredCheckpointCount += 1;
+      }
+    }
+    gameState.coverage = (gameState.coveredCheckpointCount / targetCheckpoints.length) * 100;
+    gameState.offTrackError = distanceToTargetPath(linkage.x2, linkage.y2) * gameState.scaleFactor;
+
+    let pinCollision = false;
+    for (let index = 0; index < obstaclePins.length; index += 1) {
+      const pin = obstaclePins[index];
+      const deltaX = linkage.x2 - pin.x;
+      const deltaY = linkage.y2 - pin.y;
+      const contact = deltaX * deltaX + deltaY * deltaY <= pin.radius * pin.radius;
+      if (contact && !gameState.pinContacts[index]) gameState.integrity -= 0.14;
+      gameState.pinContacts[index] = contact;
+      pinCollision = pinCollision || contact;
+    }
+    gameState.pinCollision = pinCollision;
+
+    const projectedNib = mapMiniatureToProjection(linkage.x2, linkage.y2);
+    const wallPadding = Math.max(6, 3.5 * gameState.scaleFactor + 2);
+    const wallCollision =
+      projectedNib.x < WALL_SURFACE.x + wallPadding ||
+      projectedNib.x > WALL_SURFACE.x + WALL_SURFACE.width - wallPadding ||
+      projectedNib.y < WALL_SURFACE.y + wallPadding ||
+      projectedNib.y > WALL_SURFACE.y + WALL_SURFACE.height - wallPadding;
+    if (wallCollision && !gameState.wallCollision) gameState.integrity -= 0.18;
+    gameState.wallCollision = wallCollision;
+
+    if (pinCollision) gameState.integrity -= 0.14 * dt;
+    if (wallCollision) gameState.integrity -= 0.26 * dt;
+    if (gameState.offTrackError > PATH_TOLERANCE_PIXELS) {
+      const severity = clamp(
+        (gameState.offTrackError - PATH_TOLERANCE_PIXELS) / 60,
+        0,
+        1
+      );
+      gameState.integrity -= (0.025 + severity * 0.075) * dt;
+    } else if (!pinCollision && !wallCollision) {
+      gameState.integrity += 0.025 * dt;
+    }
+    gameState.integrity = clamp(gameState.integrity, 0, 1);
   }
 
   function roundedRect(x, y, width, height, radius) {
@@ -322,7 +433,7 @@
         ? "rgba(197, 164, 106, 0.4)"
         : "rgba(190, 151, 87, 0.2)";
       ctx.lineWidth = radius === ORBIT_RADIUS ? 1.4 : 1;
-      ctx.setLineDash(radius === ORBIT_RADIUS || radius === 155 ? [] : [2, 8]);
+      ctx.setLineDash(radius === ORBIT_RADIUS || radius === 88 ? [] : [2, 8]);
       ctx.stroke();
     }
     ctx.setLineDash([]);
@@ -353,6 +464,10 @@
     ctx.lineWidth = 1.4;
     ctx.stroke();
     ctx.setLineDash([]);
+
+    obstaclePins.forEach((pin, index) => {
+      drawObstaclePin(pin.x, pin.y, pin.radius, gameState.pinContacts[index]);
+    });
 
     const targetX = Math.cos(gameState.targetAngle) * ORBIT_RADIUS;
     const targetY = Math.sin(gameState.targetAngle) * ORBIT_RADIUS;
@@ -405,6 +520,16 @@
 
     drawProjectedTrace();
 
+    obstaclePins.forEach((pin, index) => {
+      const projectedPin = mapMiniatureToProjection(pin.x, pin.y);
+      drawObstaclePin(
+        projectedPin.x,
+        projectedPin.y,
+        pin.radius * gameState.scaleFactor,
+        gameState.pinContacts[index]
+      );
+    });
+
     const linkage = getPlayerLinkagePositions(0, 0);
     const hub = mapMiniatureToProjection(0, 0);
     const primaryTip = mapMiniatureToProjection(linkage.x1, linkage.y1);
@@ -441,6 +566,27 @@
     ctx.arc(x, y, Math.max(1.5, radius * 0.24), 0, TAU);
     ctx.fillStyle = "#17242a";
     ctx.fill();
+    ctx.restore();
+  }
+
+  function drawObstaclePin(x, y, radius, active) {
+    ctx.save();
+    const pinColor = active ? "#ff755f" : "#c27a58";
+    ctx.beginPath();
+    ctx.arc(x, y, radius, 0, TAU);
+    ctx.fillStyle = "rgba(26, 13, 14, 0.92)";
+    ctx.fill();
+    ctx.strokeStyle = pinColor;
+    ctx.lineWidth = active ? 2 : 1.2;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(x - radius * 0.55, y - radius * 0.55);
+    ctx.lineTo(x + radius * 0.55, y + radius * 0.55);
+    ctx.moveTo(x + radius * 0.55, y - radius * 0.55);
+    ctx.lineTo(x - radius * 0.55, y + radius * 0.55);
+    ctx.strokeStyle = active ? "#ffb19e" : "#dfa174";
+    ctx.lineWidth = Math.max(1, radius * 0.22);
+    ctx.stroke();
     ctx.restore();
   }
 
@@ -553,13 +699,33 @@
     ctx.fillStyle = "#c7a76b";
     ctx.fill();
 
-    drawText("LINK TENSION", 365, 478, 8, "#72858a", 600);
-    drawText(`${Math.round(gameState.stability * 100)}%`, 895, 478, 9, "#a9d2ce", 600, "right");
-    roundedRect(365, 490, 530, 3, 2);
-    ctx.fillStyle = "rgba(116, 196, 203, 0.15)";
+    drawText(`COVERAGE ${Math.round(gameState.coverage)}%`, 365, 478, 8, "#82c8c5", 600);
+    roundedRect(365, 490, 155, 3, 2);
+    ctx.fillStyle = "rgba(116, 196, 203, 0.16)";
     ctx.fill();
-    roundedRect(365, 490, 530 * gameState.stability, 3, 2);
-    ctx.fillStyle = gameState.stability < 0.28 ? "#c97d68" : "#6cb8b8";
+    roundedRect(365, 490, 155 * gameState.coverage / 100, 3, 2);
+    ctx.fillStyle = "#6fc9c8";
+    ctx.fill();
+
+    const errorLabel = gameState.pinCollision
+      ? "PIN COLLISION"
+      : gameState.wallCollision
+        ? "WALL LIMIT"
+        : `OFFTRACK ${Math.round(gameState.offTrackError)} PX`;
+    drawText(errorLabel, 545, 478, 8, gameState.pinCollision || gameState.wallCollision ? "#ef8d78" : "#c98b70", 600);
+    roundedRect(545, 490, 155, 3, 2);
+    ctx.fillStyle = "rgba(201, 107, 86, 0.16)";
+    ctx.fill();
+    roundedRect(545, 490, 155 * clamp(gameState.offTrackError / 70, 0, 1), 3, 2);
+    ctx.fillStyle = gameState.offTrackError > PATH_TOLERANCE_PIXELS ? "#d97863" : "#9b9b69";
+    ctx.fill();
+
+    drawText(`INTEGRITY ${Math.round(gameState.integrity * 100)}%`, 725, 478, 8, "#d5bd88", 600);
+    roundedRect(725, 490, 170, 3, 2);
+    ctx.fillStyle = "rgba(207, 174, 116, 0.16)";
+    ctx.fill();
+    roundedRect(725, 490, 170 * gameState.integrity, 3, 2);
+    ctx.fillStyle = gameState.integrity < 0.3 ? "#cc6e60" : "#c7a76b";
     ctx.fill();
   }
 
@@ -570,7 +736,7 @@
     ctx.lineTo(890, 518);
     ctx.stroke();
     drawText("A / D  OR  ← / →", 480, 542, 10, "#c2ad83", 600, "center");
-    drawText("TRACE THE BLUEPRINT WITH THE MINIATURE NIB  ·  WATCH THE SCALED WALL", 480, 562, 9, "#6f7e86", 500, "center");
+    drawText("TRACE THE BLUEPRINT  ·  AVOID RED PINS  ·  KEEP THE NIB INSIDE THE WALL", 480, 562, 9, "#6f7e86", 500, "center");
   }
 
   function drawOverlay() {
@@ -596,10 +762,10 @@
     drawText(isTitle ? "PANTOGRAPH" : "PANTOGRAPH", WIDTH / 2, 228, 12, "#c4a76f", 600, "center");
 
     const description = isTitle
-      ? ["A small instrument for keeping two celestial arms", "in step with the turning tide."]
+      ? ["Trace the brass target in the miniature blueprint.", "Avoid red pins and keep the nib on the wall."]
       : gameState.mode === "win"
         ? ["The two links have held their course", "through both tidal passages."]
-        : ["The links drifted too far apart.", "Try again and follow the moving reference."];
+        : ["The trace lost integrity or the links drifted.", "Try again and follow the target path."];
     drawText(description[0], WIDTH / 2, 277, 13, "#aab6b8", 400, "center");
     drawText(description[1], WIDTH / 2, 298, 13, "#aab6b8", 400, "center");
 
