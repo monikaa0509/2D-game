@@ -23,12 +23,20 @@
   const MAX_TIDE_TORQUE = 1.4;
   const TIDE_DAMPING = 1.6;
   const MAX_TIDE_DRIFT = 1.1;
+  const COVERAGE_WIN_THRESHOLD = 90;
+  const RUN_TIME_LIMIT = 30;
+  const MAX_OFFTRACK_ERROR = 64;
+  const MAX_COLLISIONS = 4;
+  const START_BUTTON = { x: 357, y: 359, width: 246, height: 49 };
   const TAU = Math.PI * 2;
 
   const gameState = {
     mode: "title",
     level: 1,
     elapsedTime: 0,
+    endReason: null,
+    finalStats: null,
+    collisionCount: 0,
     tidePhase: "ebb",
     tideProgress: 0,
     tideDuration: 6.5,
@@ -290,6 +298,9 @@
     gameState.mode = "playing";
     gameState.level = 1;
     gameState.elapsedTime = 0;
+    gameState.endReason = null;
+    gameState.finalStats = null;
+    gameState.collisionCount = 0;
     gameState.levelTime = 0;
     gameState.tidePhase = "ebb";
     gameState.tideProgress = 0;
@@ -317,17 +328,34 @@
     gameState.retrogradeSlip = 0;
     gameState.collisionFlash = 0;
     gameState.screenShakeTime = 0;
+    gameState.screenShakeDuration = 0.24;
     gameState.screenShakeMagnitude = 0;
     gameState.hitStopRemaining = 0;
     gameState.visualIntegrity = 1;
     gameState.accuracySparkCooldown = 0;
     gameState.sparkParticles.length = 0;
+    gameState.visualTime = 0;
     gameState.retrogradeAngles = getRetrogradeArmStates(0).map((planet) => planet.angle);
     gameState.retrogradeContacts.fill(false);
     gameState.retrogradeCooldowns.fill(0);
     clearControls();
     tracePoints.length = 0;
     canvas.focus();
+  }
+
+  function finishRun(mode, reason) {
+    if (gameState.mode !== "playing") return;
+    gameState.mode = mode;
+    gameState.endReason = reason;
+    gameState.finalStats = {
+      coverage: gameState.coverage,
+      elapsedTime: gameState.elapsedTime,
+      collisions: gameState.collisionCount,
+      integrity: gameState.integrity,
+      offTrackError: gameState.offTrackError,
+      level: gameState.level
+    };
+    clearControls();
   }
 
   function clearControls() {
@@ -340,6 +368,7 @@
     gameState.clutchHeld = false;
     gameState.pointerSteering = false;
     gameState.pointerId = null;
+    gameState.pointerAngle = gameState.playerAngle;
   }
 
   function updateVisualEffects(dt) {
@@ -400,7 +429,7 @@
     gameState.visualTime += dt;
     updateVisualEffects(dt);
     if (gameState.mode !== "playing") {
-      gameState.secondaryAngle += 0.22 * dt;
+      if (gameState.mode === "title") gameState.secondaryAngle += 0.22 * dt;
       return;
     }
 
@@ -484,39 +513,54 @@
 
     const error = Math.abs(angleDifference(gameState.playerAngle, gameState.targetAngle));
     const tolerance = gameState.level === 1 ? 0.22 : 0.17;
-    if (error <= tolerance) {
-      gameState.stability += 0.13 * dt;
-    } else if (error > 0.72) {
-      gameState.stability -= 0.22 * dt;
-    } else {
-      gameState.stability -= 0.025 * dt;
+    if (gameState.stability > 0) {
+      if (error <= tolerance) {
+        gameState.stability += 0.13 * dt;
+      } else if (error > 0.72) {
+        gameState.stability -= 0.22 * dt;
+      } else {
+        gameState.stability -= 0.025 * dt;
+      }
+      gameState.stability = clamp(gameState.stability, 0, 1);
     }
-    gameState.stability = clamp(gameState.stability, 0, 1);
 
     const linkage = getPlayerLinkagePositions(0, 0);
     tracePoints.push({ x: linkage.x2, y: linkage.y2 });
     if (tracePoints.length > 180) tracePoints.shift();
     updatePathValidation(dt, linkage);
 
-    if (gameState.stability <= 0 || gameState.integrity <= 0) {
-      gameState.mode = "lose";
-    } else if (gameState.levelTime >= (gameState.level === 1 ? 13 : 16)) {
-      if (gameState.level === 1) {
-        gameState.level = 2;
-        gameState.levelTime = 0;
-        gameState.tidePhase = "ebb";
-        gameState.tideProgress = 0;
-        gameState.tideDuration = 5.25;
-        gameState.tideTimeRemaining = 5.25;
-        gameState.tideWarning = false;
-        gameState.currentDirection = 1;
-        gameState.currentStrength = 0;
-        gameState.currentTorque = 0;
-        gameState.secondaryAngularVelocity = 0;
-        gameState.stability = clamp(gameState.stability + 0.16, 0, 1);
-      } else {
-        gameState.mode = "win";
-      }
+    if (gameState.integrity <= 0) {
+      finishRun("lose", "integrity");
+    } else if (gameState.stability <= 0) {
+      finishRun("lose", "stability");
+    } else if (gameState.offTrackError >= MAX_OFFTRACK_ERROR) {
+      finishRun("lose", "error");
+    } else if (gameState.collisionCount > MAX_COLLISIONS) {
+      finishRun("lose", "hazards");
+    } else if (
+      gameState.coverage >= COVERAGE_WIN_THRESHOLD &&
+      gameState.offTrackError <= PATH_TOLERANCE_PIXELS &&
+      gameState.elapsedTime <= RUN_TIME_LIMIT
+    ) {
+      finishRun("win", "coverage");
+    } else if (gameState.elapsedTime >= RUN_TIME_LIMIT) {
+      const reason = gameState.coverage < COVERAGE_WIN_THRESHOLD
+        ? "coverage"
+        : "accuracy";
+      finishRun("lose", reason);
+    } else if (gameState.level === 1 && gameState.levelTime >= 13) {
+      gameState.level = 2;
+      gameState.levelTime = 0;
+      gameState.tidePhase = "ebb";
+      gameState.tideProgress = 0;
+      gameState.tideDuration = 5.25;
+      gameState.tideTimeRemaining = 5.25;
+      gameState.tideWarning = false;
+      gameState.currentDirection = 1;
+      gameState.currentStrength = 0;
+      gameState.currentTorque = 0;
+      gameState.secondaryAngularVelocity = 0;
+      gameState.stability = clamp(gameState.stability + 0.16, 0, 1);
     }
   }
 
@@ -629,6 +673,7 @@
         const impulseDirection = Math.sign(cross) || (index === 0 ? 1 : -1);
         gameState.integrity -= 0.18;
         gameState.stability -= 0.08;
+        gameState.collisionCount += 1;
         gameState.playerAngle += impulseDirection * 0.16;
         gameState.secondaryAngle -= impulseDirection * 0.24;
         gameState.secondaryAngularVelocity = clamp(
@@ -691,7 +736,7 @@
     gameState.offTrackError = distanceToTargetPath(linkage.x2, linkage.y2) * gameState.scaleFactor;
 
     let pinCollision = false;
-    let newPinContact = false;
+    let newPinContacts = 0;
     for (let index = 0; index < obstaclePins.length; index += 1) {
       const pin = obstaclePins[index];
       const deltaX = linkage.x2 - pin.x;
@@ -699,7 +744,7 @@
       const contact = deltaX * deltaX + deltaY * deltaY <= pin.radius * pin.radius;
       if (contact && !gameState.pinContacts[index]) {
         gameState.integrity -= 0.14;
-        newPinContact = true;
+        newPinContacts += 1;
       }
       gameState.pinContacts[index] = contact;
       pinCollision = pinCollision || contact;
@@ -714,9 +759,13 @@
       projectedNib.y < WALL_SURFACE.y + wallPadding ||
       projectedNib.y > WALL_SURFACE.y + WALL_SURFACE.height - wallPadding;
     const newWallContact = wallCollision && !gameState.wallCollision;
-    if (newWallContact) gameState.integrity -= 0.18;
+    if (newWallContact) {
+      gameState.integrity -= 0.18;
+      gameState.collisionCount += 1;
+    }
     gameState.wallCollision = wallCollision;
-    if (newPinContact || newWallContact) {
+    if (newPinContacts > 0) gameState.collisionCount += newPinContacts;
+    if (newPinContacts > 0 || newWallContact) {
       triggerCollisionFeedback(linkage.x2, linkage.y2, false);
     }
 
@@ -729,7 +778,7 @@
         1
       );
       gameState.integrity -= (0.025 + severity * 0.075) * dt;
-    } else if (!pinCollision && !wallCollision) {
+    } else if (!pinCollision && !wallCollision && gameState.integrity > 0) {
       gameState.integrity += 0.025 * dt;
     }
     gameState.integrity = clamp(gameState.integrity, 0, 1);
@@ -816,7 +865,10 @@
     drawText(status, 432, 36, 10, "#d4bc8e", 600, "center");
 
     drawText(gameState.mode === "title" ? "LEVEL  —" : `LEVEL  0${gameState.level}`, 696, 36, 11, "#a9b2b4", 500);
-    drawText(formatTime(gameState.elapsedTime), 927, 36, 13, "#e0d6c2", 500, "right");
+    const timer = gameState.mode === "playing"
+      ? `${formatTime(gameState.elapsedTime)} / ${formatTime(RUN_TIME_LIMIT)}`
+      : formatTime(gameState.elapsedTime);
+    drawText(timer, 927, 36, 12, "#e0d6c2", 500, "right");
   }
 
   function formatTime(time) {
@@ -1333,7 +1385,7 @@
     ctx.fillStyle = directionColor;
     ctx.fill();
 
-    drawText(`COVERAGE ${Math.round(gameState.coverage)}%`, 365, 478, 8, "#82c8c5", 600);
+    drawText(`COVERAGE ${Math.round(gameState.coverage)}% / ${COVERAGE_WIN_THRESHOLD}%`, 365, 478, 8, "#82c8c5", 600);
     roundedRect(365, 490, 155, 3, 2);
     ctx.fillStyle = "rgba(116, 196, 203, 0.16)";
     ctx.fill();
@@ -1360,7 +1412,7 @@
     roundedRect(545, 490, 155, 3, 2);
     ctx.fillStyle = "rgba(201, 107, 86, 0.16)";
     ctx.fill();
-    roundedRect(545, 490, 155 * clamp(gameState.offTrackError / 70, 0, 1), 3, 2);
+    roundedRect(545, 490, 155 * clamp(gameState.offTrackError / MAX_OFFTRACK_ERROR, 0, 1), 3, 2);
     ctx.fillStyle = gameState.offTrackError > PATH_TOLERANCE_PIXELS ? "#d97863" : "#9b9b69";
     ctx.fill();
 
@@ -1423,29 +1475,86 @@
     ctx.stroke();
 
     const isTitle = gameState.mode === "title";
-    const heading = isTitle ? "ORRERY" : gameState.mode === "win" ? "HARMONIZED" : "LINK SEVERED";
-    drawText(heading, WIDTH / 2, 196, 29, "#e3d5b6", 500, "center");
-    drawText(isTitle ? "PANTOGRAPH" : "PANTOGRAPH", WIDTH / 2, 228, 12, "#c4a76f", 600, "center");
+    const isWin = gameState.mode === "win";
+    const heading = isTitle ? "ORRERY" : isWin ? "TRACE COMPLETE" : "RUN ENDED";
+    drawText(heading, WIDTH / 2, 193, isTitle ? 29 : 26, "#e3d5b6", 500, "center");
+    drawText(
+      isTitle ? "PANTOGRAPH" : `PANTOGRAPH  /  LEVEL 0${gameState.finalStats.level}`,
+      WIDTH / 2,
+      224,
+      12,
+      "#c4a76f",
+      600,
+      "center"
+    );
 
-    const description = isTitle
-      ? ["Trace the brass target in the miniature blueprint.", "Avoid red pins and retrograde planetary gears."]
-      : gameState.mode === "win"
-        ? ["The two links have held their course", "through both tidal passages."]
-        : ["The trace lost integrity or the links drifted.", "Try again and follow the target path."];
-    drawText(description[0], WIDTH / 2, 277, 13, "#aab6b8", 400, "center");
-    drawText(description[1], WIDTH / 2, 298, 13, "#aab6b8", 400, "center");
+    if (isTitle) {
+      drawText("Trace the brass target in the miniature blueprint.", WIDTH / 2, 277, 13, "#aab6b8", 400, "center");
+      drawText("Avoid red pins and retrograde planetary gears.", WIDTH / 2, 298, 13, "#aab6b8", 400, "center");
+    } else {
+      const reasonLabels = {
+        coverage: "90% COVERAGE TARGET REACHED",
+        integrity: "PANTOGRAPH INTEGRITY DEPLETED",
+        stability: "TRACE STABILITY DEPLETED",
+        error: "OFF-TRACK ERROR LIMIT REACHED",
+        hazards: "CRITICAL COLLISION LIMIT EXCEEDED",
+        time: "TIME LIMIT EXPIRED",
+        accuracy: "TRACE ERROR TOO HIGH AT TIME LIMIT"
+      };
+      const reasonLabel = reasonLabels[gameState.endReason] || "RUN COMPLETE";
+      const stats = gameState.finalStats;
+      drawText(reasonLabel, WIDTH / 2, 270, 11, isWin ? "#9de0cf" : "#e69a83", 600, "center");
+      ctx.strokeStyle = "rgba(194, 163, 108, 0.2)";
+      ctx.beginPath();
+      ctx.moveTo(302, 291);
+      ctx.lineTo(658, 291);
+      ctx.stroke();
 
-    const buttonX = 357;
-    const buttonY = 351;
-    const buttonWidth = 246;
-    const buttonHeight = 49;
-    roundedRect(buttonX, buttonY, buttonWidth, buttonHeight, 5);
+      const columns = [
+        { x: 350, label: "COVERAGE", value: `${Math.round(stats.coverage)}%` },
+        { x: 480, label: "TIME / 00:30", value: formatTime(stats.elapsedTime) },
+        { x: 610, label: "COLLISIONS", value: `${stats.collisions} / ${MAX_COLLISIONS}` }
+      ];
+      for (const column of columns) {
+        drawText(column.label, column.x, 314, 8, "#849399", 600, "center");
+        drawText(column.value, column.x, 337, 16, "#e4d8bf", 500, "center");
+      }
+      drawText(
+        `INTEGRITY ${Math.round(clamp(stats.integrity, 0, 1) * 100)}%  ·  TRACE ERROR ${Math.round(stats.offTrackError)} PX`,
+        WIDTH / 2,
+        350,
+        8,
+        "#aab6b8",
+        500,
+        "center"
+      );
+    }
+
+    roundedRect(START_BUTTON.x, START_BUTTON.y, START_BUTTON.width, START_BUTTON.height, 5);
     ctx.fillStyle = "rgba(193, 160, 99, 0.15)";
     ctx.fill();
     ctx.strokeStyle = "rgba(213, 181, 123, 0.65)";
     ctx.stroke();
-    drawText(isTitle ? "ENGAGE INSTRUMENT" : "PLAY AGAIN", WIDTH / 2, buttonY + buttonHeight / 2, 11, "#e0c78f", 600, "center");
-    drawText(isTitle ? "A / D STEER  ·  W / S TRIM  ·  Q / E FINE / BOOST  ·  SPACE CLUTCH" : "PRESS ENTER OR SELECT ABOVE", WIDTH / 2, 433, 8, "#74858c", 500, "center");
+    drawText(
+      isTitle ? "ENGAGE INSTRUMENT" : "RESTART RUN",
+      WIDTH / 2,
+      START_BUTTON.y + START_BUTTON.height / 2,
+      11,
+      "#e0c78f",
+      600,
+      "center"
+    );
+    drawText(
+      isTitle
+        ? "A / D STEER  ·  W / S TRIM  ·  Q / E FINE / BOOST  ·  SPACE CLUTCH"
+        : "PRESS R, ENTER, OR CLICK TO RESTART",
+      WIDTH / 2,
+      433,
+      8,
+      "#74858c",
+      500,
+      "center"
+    );
   }
 
   function render() {
@@ -1489,7 +1598,7 @@
     const key = event.key.toLowerCase();
     if (key.startsWith("arrow") || key === " ") event.preventDefault();
     if (gameState.mode !== "playing") {
-      if (key === "enter" || key === " ") activate();
+      if (key === "enter" || key === " " || key === "r") activate();
       return;
     }
 
@@ -1533,7 +1642,11 @@
     if (!bounds.width || !bounds.height) return;
     const x = (event.clientX - bounds.left) * WIDTH / bounds.width;
     const y = (event.clientY - bounds.top) * HEIGHT / bounds.height;
-    if (gameState.mode !== "playing" && x >= 357 && x <= 603 && y >= 351 && y <= 400) {
+    if (
+      gameState.mode !== "playing" &&
+      x >= START_BUTTON.x && x <= START_BUTTON.x + START_BUTTON.width &&
+      y >= START_BUTTON.y && y <= START_BUTTON.y + START_BUTTON.height
+    ) {
       activate();
     } else if (
       gameState.mode === "playing" &&
